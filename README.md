@@ -346,6 +346,48 @@ Add to `claude_desktop_config.json`:
 }
 ```
 
+
+### Muse (Meta)
+
+Muse reaches an MCP server through a custom connector: a small command-line
+client Muse runs itself, with the credential held in Muse's secure connection
+store and never written to a file or passed in chat. If you use Muse, you do
+not configure anything by hand. Paste this repo's URL into your Muse and ask
+it to connect your Looki. What follows is the map your Muse needs.
+
+**What Muse needs from you**
+
+- Your server's public MCP endpoint: `https://your-server.example.com/mcp`
+  (HTTPS on port 443; Muse's MCP client template refuses anything else)
+- Your `ORIGIN_SHARED_SECRET`, if you set one. You enter it on Muse's secure
+  credential page, never in chat.
+
+Your Looki API key is not part of this. It stays in the server's own `.env`,
+where the server uses it. Muse never sees it, and yours should never ask
+for it.
+
+**What your Muse should do**
+
+1. Register the credential through its API-access flow: provider slug
+   `looki`, host = your server's host, scheme = API key, placement = custom
+   header `x-origin-secret`. If you set no origin secret, skip the credential;
+   the client connects without the header.
+2. Scaffold a custom connector as `custom.looki` from the MCP client
+   template. Set `ENDPOINT` to the `/mcp` URL and configure the client to send
+   the credential in the `x-origin-secret` header.
+3. Run `list-tools`, paging through every cursor, and review the returned
+   tool schemas before adding any tool name to `ALLOWED_TOOLS`.
+4. Verify the connection: `GET /health` (exempt from the origin secret) plus
+   one harmless read tool against your account, before relying on it.
+
+**Notes**
+
+- Adding the server creates no new built-in tool in Muse; every call goes
+  through the connector's client, and only allowlisted tools can be called.
+- On a 401 or 403, the first checks are that the request carried the
+  `x-origin-secret` header and that the registered host matches the endpoint
+  exactly.
+
 ## Deployment (systemd)
 
 If you're running on a Linux server and prefer systemd to Docker, a unit file
