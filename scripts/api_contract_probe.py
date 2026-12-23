@@ -18,7 +18,9 @@ Exit 0 when skill is reachable and (if live) known paths respond with
 envelope code 0 (or expected validation failures for invalid enums).
 Exit 1 on hard regressions (auth fail, known path missing, invalid enum accepted).
 
-Baseline skill sha256 prefix at 2026-07-18 discovery: 4c5c991cb1165b91
+Baseline skill sha256 prefix at 2026-12-22 re-baseline: 4e7add06a36b8b8a
+(looki-ai/looki-skills repo; the original 2026-07-18 web.looki.ai skill
+URL 404s since Nov 2026).
 
 Re-baselined 2026-10-16 (OB-65518): /for_you/items was retired upstream
 (HTTP 400, envelope code 105) and is now asserted as deprecated instead of
@@ -48,6 +50,25 @@ on the detail routes, not endpoints) and the singular variants
 asserted (missing type -> 422; date= instead of start_date/end_date ->
 HTTP 400 code 100).
 
+Re-baselined 2026-12-22 (OB-71682, RP-118 Dec 2026 parity): the skill
+source moved to the looki-ai/looki-skills GitHub repo
+(skills/looki-personal-memory/SKILL.md, sha256 prefix 4e7add06a36b8b8a);
+the dead web.looki.ai SKILL_URL is gone. The platform api-reference page
+(platform.looki.ai/en/api-reference, HTML sha256 prefix c4e2d875d39c8838)
+is recorded as a second, warn-only drift signal. Live checks added for
+the Dec 2026 surface: GET /events/latest (200 code 0) replaces
+/realtime/latest-event in the known-path matrix, and the legacy path's
+deprecation detail marker is asserted at warn level (when upstream drops
+the marker by retiring the path, HTTP 400 code 105 is the retired state,
+not a failure); /moments range mode (start_date/end_date/limit/cursor/
+sort -> {items, has_more, next_cursor}) with a cursor round-trip;
+/journals flat mode (same page shape, flat entry key set, no bucket
+fields) with a cursor round-trip; /chat/history start_time filtering
+(every page-1 created_at >= start_time) and the limit cap (limit=101 ->
+422); /moments/search next_cursor presence plus the combination rule
+(page/page_size cannot be combined with limit/cursor -> HTTP 400 code
+100). MOMENT_TEXT joins KNOWN_JOURNAL_TYPES.
+
 CANDIDATE-GENERATION RULE (learned 2026-11-09, OB-69900): future probe
 candidates come FIRST from the official CLI command table (@looki-ai/cli:
 memory overview, moment list/search/dates/view/files, journal
@@ -70,8 +91,17 @@ from urllib.parse import urlencode
 
 import httpx
 
-SKILL_URL = "https://web.looki.ai/agent/looki-memory/SKILL.md"
-BASELINE_SHA256_PREFIX = "4c5c991cb1165b91"
+SKILL_URL = (
+    "https://raw.githubusercontent.com/looki-ai/looki-skills/main/"
+    "skills/looki-personal-memory/SKILL.md"
+)
+BASELINE_SHA256_PREFIX = "4e7add06a36b8b8a"
+
+# Second drift signal (OB-71682): the platform api-reference page is now
+# the primary published spec. Warn-only, like the skill fetch: a hash
+# change means re-read the spec, it does not fail the live contract.
+API_REFERENCE_URL = "https://platform.looki.ai/en/api-reference"
+API_REFERENCE_SHA256_PREFIX = "c4e2d875d39c8838"
 
 # Known Open API paths from skill + live inventory (relative to LOOKI_BASE_URL).
 # /for_you/items is deliberately NOT here: upstream retired it (see
@@ -84,7 +114,10 @@ KNOWN_PATHS: list[tuple[str, dict | None]] = [
     ("/moments/search", {"query": "coffee", "page_size": "1"}),
     ("/journals", {"max_days": "1"}),
     ("/journals/calendar", {"start_date": "2026-07-01", "end_date": "2026-07-07"}),
-    ("/realtime/latest-event", None),
+    # Dec 2026 (OB-71678/71682): /events/latest is the canonical realtime
+    # path. /realtime/latest-event is deprecated upstream and is asserted
+    # separately at warn level in the Dec 2026 section below.
+    ("/events/latest", None),
 ]
 
 # Retired paths and the exact retirement contract asserted for each:
@@ -123,6 +156,9 @@ KNOWN_JOURNAL_TYPES = frozenset({
     "DAILY_HEALTH_REPORT",
     "DAILY_VLOG",
     "PLOG",
+    # Added Dec 2026 (OB-71681/71682): MOMENT_TEXT, first recorded in the
+    # 2026-12-21/22 legacy bucket scan and in the flat-mode type set.
+    "MOMENT_TEXT",
 })
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -148,6 +184,14 @@ def fetch_skill() -> tuple[str, str]:
         text = r.text
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     return text, digest
+
+
+def fetch_api_reference_hash() -> str:
+    with httpx.Client(timeout=30.0, follow_redirects=True) as client:
+        r = client.get(API_REFERENCE_URL)
+        r.raise_for_status()
+        text = r.text
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def skill_paths(skill_text: str) -> list[str]:
@@ -489,6 +533,189 @@ def probe_live(base_url: str, api_key: str) -> tuple[list[str], int]:
             )
             print("  FAIL /chat/history contract changed")
 
+        print("=== Dec 2026 surface (OB-71682) ===")
+        from datetime import date as _ddate, datetime as _dt, timedelta as _dtd
+
+        _range_end = _ddate.today()
+        _range_start = _range_end - _dtd(days=30)
+        _win = {"start_date": _range_start.isoformat(), "end_date": _range_end.isoformat()}
+
+        # /realtime/latest-event deprecation marker (warn-level): the path
+        # still returns 200 code 0 with "deprecated" in its detail. When
+        # upstream retires it outright, HTTP 400 code 105 is the retired
+        # state and is equally fine; anything else is a warning, never a
+        # failure of our code (our tools use /events/latest, asserted in
+        # the known-path matrix above).
+        r = get(client, base + "/realtime/latest-event")
+        body, code = _body_and_code(r)
+        detail = body.get("detail") if isinstance(body, dict) else None
+        if r.status_code == 200 and isinstance(detail, str) and "deprecated" in detail.lower():
+            print("  OK /realtime/latest-event carries the deprecation detail marker")
+        elif r.status_code == 400 and code == CODE_DEPRECATED_ENDPOINT:
+            print("  OK /realtime/latest-event retired: HTTP 400 code=105")
+        else:
+            print(
+                f"  WARN /realtime/latest-event deprecation state changed: "
+                f"status={r.status_code} code={code} (warn-only)"
+            )
+
+        # /moments range mode: page shape + cursor round-trip.
+        r = get(client, base + "/moments", params={**_win, "limit": 2, "sort": "desc"})
+        body, code = _body_and_code(r)
+        data = body.get("data") if isinstance(body, dict) else None
+        if (
+            code == 0
+            and isinstance(data, dict)
+            and {"items", "has_more", "next_cursor"} <= set(data)
+            and isinstance(data.get("items"), list)
+        ):
+            print("  OK /moments range mode code=0; {items, has_more, next_cursor} shape")
+            if data.get("has_more") and data.get("next_cursor"):
+                r2 = get(
+                    client,
+                    base + "/moments",
+                    params={**_win, "limit": 2, "sort": "desc", "cursor": data["next_cursor"]},
+                )
+                body2, code2 = _body_and_code(r2)
+                data2 = body2.get("data") if isinstance(body2, dict) else None
+                ids1 = {i.get("id") for i in data["items"] if isinstance(i, dict)}
+                ids2 = {
+                    i.get("id")
+                    for i in (data2.get("items") or [])
+                    if isinstance(i, dict)
+                } if isinstance(data2, dict) else set()
+                if code2 == 0 and ids2 and not (ids1 & ids2):
+                    print("  OK /moments range cursor round-trip: page 2 disjoint from page 1")
+                else:
+                    failures.append(
+                        f"/moments range cursor round-trip failed: code={code2} overlap={bool(ids1 & ids2)}"
+                    )
+                    print("  FAIL /moments range cursor round-trip")
+            else:
+                print("  WARN: /moments range window has no second page for cursor round-trip")
+        else:
+            failures.append(
+                f"/moments range mode contract changed: status={r.status_code} code={code}"
+            )
+            print("  FAIL /moments range mode contract changed")
+
+        # /journals flat mode: page shape, flat entry keys, cursor round-trip.
+        # Flat entry core keys (verified live 2026-12-22): every entry
+        # carries these; `content` is the one documented key that may be
+        # omitted (MOMENT_TEXT entries carry it only ~40% of the time,
+        # OB-71681), so it is not required per-entry. Bucket fields
+        # (`journals`, `start_date`) must NOT appear on flat entries.
+        _flat_keys = {
+            "created_at", "date", "description", "id",
+            "media_items", "recorded_at", "title", "type", "tz",
+        }
+        r = get(client, base + "/journals", params={**_win, "limit": 2, "sort": "desc"})
+        body, code = _body_and_code(r)
+        data = body.get("data") if isinstance(body, dict) else None
+        if (
+            code == 0
+            and isinstance(data, dict)
+            and {"items", "has_more", "next_cursor"} <= set(data)
+            and isinstance(data.get("items"), list)
+            and all(
+                isinstance(i, dict)
+                and _flat_keys <= set(i)
+                and "journals" not in i
+                and "start_date" not in i
+                for i in data["items"]
+            )
+        ):
+            print("  OK /journals flat mode code=0; page shape + flat entry key set verified")
+            if data.get("has_more") and data.get("next_cursor"):
+                r2 = get(
+                    client,
+                    base + "/journals",
+                    params={**_win, "limit": 2, "sort": "desc", "cursor": data["next_cursor"]},
+                )
+                body2, code2 = _body_and_code(r2)
+                data2 = body2.get("data") if isinstance(body2, dict) else None
+                ids1 = {i.get("id") for i in data["items"] if isinstance(i, dict)}
+                ids2 = {
+                    i.get("id")
+                    for i in (data2.get("items") or [])
+                    if isinstance(i, dict)
+                } if isinstance(data2, dict) else set()
+                if code2 == 0 and ids2 and not (ids1 & ids2):
+                    print("  OK /journals flat cursor round-trip: page 2 disjoint from page 1")
+                else:
+                    failures.append(
+                        f"/journals flat cursor round-trip failed: code={code2} overlap={bool(ids1 & ids2)}"
+                    )
+                    print("  FAIL /journals flat cursor round-trip")
+            else:
+                print("  WARN: /journals flat window has no second page for cursor round-trip")
+        else:
+            failures.append(
+                f"/journals flat mode contract changed: status={r.status_code} code={code}"
+            )
+            print("  FAIL /journals flat mode contract changed")
+
+        # /chat/history start_time filtering + limit cap (OB-71677).
+        _start_dt = _dt.now().astimezone() - _dtd(days=7)
+        _start_time = _start_dt.isoformat()
+        r = get(client, base + "/chat/history", params={"limit": 5, "start_time": _start_time})
+        body, code = _body_and_code(r)
+        data = body.get("data") if isinstance(body, dict) else None
+        items = data.get("items") if isinstance(data, dict) else None
+        _bad_chat: list = []
+        if isinstance(items, list):
+            for i in items:
+                if not isinstance(i, dict) or not i.get("created_at"):
+                    _bad_chat.append(i)
+                    continue
+                try:
+                    if _dt.fromisoformat(str(i["created_at"])) < _start_dt:
+                        _bad_chat.append(i.get("created_at"))
+                except ValueError:
+                    _bad_chat.append(i.get("created_at"))
+        if code == 0 and isinstance(items, list) and not _bad_chat:
+            print(f"  OK /chat/history start_time filtering: {len(items)} page-1 items all >= start_time")
+        else:
+            failures.append(
+                f"/chat/history start_time filtering regressed: code={code} bad={_bad_chat}"
+            )
+            print("  FAIL /chat/history start_time filtering regressed")
+        r = get(client, base + "/chat/history", params={"limit": 101})
+        if r.status_code == 422:
+            print("  OK /chat/history limit=101 rejected 422 (limit cap 100)")
+        else:
+            failures.append(
+                f"/chat/history limit=101 should return 422, got status={r.status_code}"
+            )
+            print(f"  FAIL /chat/history limit=101: status={r.status_code}")
+
+        # /moments/search: next_cursor presence + the combination rule
+        # (page/page_size cannot be combined with limit/cursor).
+        r = get(client, base + "/moments/search", params={"query": "coffee", "page_size": 1, "page": 1})
+        body, code = _body_and_code(r)
+        data = body.get("data") if isinstance(body, dict) else None
+        if code == 0 and isinstance(data, dict) and "next_cursor" in data:
+            print("  OK /moments/search page mode carries next_cursor")
+        else:
+            failures.append(
+                f"/moments/search next_cursor missing: status={r.status_code} code={code}"
+            )
+            print("  FAIL /moments/search next_cursor missing")
+        r = get(
+            client,
+            base + "/moments/search",
+            params={"query": "coffee", "page": 1, "page_size": 1, "limit": 1, "cursor": "probe"},
+        )
+        body, code = _body_and_code(r)
+        if r.status_code == 400 and code == CODE_INVALID_PARAMS:
+            print("  OK /moments/search page+limit/cursor combination rejected: HTTP 400 code=100")
+        else:
+            failures.append(
+                "/moments/search combination rule changed: expected HTTP 400 "
+                f"code={CODE_INVALID_PARAMS}, got status={r.status_code} code={code}"
+            )
+            print("  FAIL /moments/search combination rule changed")
+
         print("=== false-route assertions (OB-69900) ===")
         # /moments/dates and /journals/dates are NOT routes: the detail
         # routes capture the segment as an id and reject it with 422.
@@ -531,10 +758,9 @@ def main() -> int:
     try:
         skill_text, digest = fetch_skill()
     except Exception as exc:
-        # Since 2026-11-09 the upstream skill doc URL returns 404 and no
-        # OpenAPI/docs routes exist on the API base (OB-69846). The live
-        # contract below is the baseline now, so warn and continue; only
-        # --skill-only mode (whose sole check is the skill doc) fails here.
+        # The skill fetch is a drift signal, not the contract: warn and
+        # continue; only --skill-only mode (whose sole check is the skill
+        # doc) fails here.
         print(f"WARN: could not fetch skill ({exc}); continuing with live checks")
         if args.skill_only:
             return 1
@@ -545,13 +771,28 @@ def main() -> int:
             print(f"baseline match: yes ({BASELINE_SHA256_PREFIX})")
         else:
             print(
-                f"baseline match: NO — skill changed since discovery "
+                f"baseline match: NO — skill changed since 2026-12-22 "
                 f"(was {BASELINE_SHA256_PREFIX}…); re-read skill for new endpoints"
             )
         paths = skill_paths(skill_text)
         print(f"skill-documented path templates ({len(paths)}):")
         for p in paths:
             print(f"  {p}")
+
+    print(f"=== api-reference: {API_REFERENCE_URL} ===")
+    try:
+        api_digest = fetch_api_reference_hash()
+    except Exception as exc:
+        print(f"WARN: could not fetch api-reference ({exc}); warn-only, continuing")
+    else:
+        print(f"sha256_prefix={api_digest[:16]}")
+        if api_digest.startswith(API_REFERENCE_SHA256_PREFIX):
+            print(f"baseline match: yes ({API_REFERENCE_SHA256_PREFIX})")
+        else:
+            print(
+                f"baseline match: NO — api-reference changed since 2026-12-22 "
+                f"(was {API_REFERENCE_SHA256_PREFIX}…); re-read the spec (warn-only)"
+            )
 
     if args.skill_only:
         print("=== skill-only mode: live probe skipped ===")

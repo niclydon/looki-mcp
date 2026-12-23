@@ -3,6 +3,25 @@
 Chronological per-phase log. Each entry points at the long-form story in
 `docs/narrative/`.
 
+## 2026-12-22 — Contract probe re-baselined for the Dec 2026 surface (OB-71682)
+
+scripts/api_contract_probe.py catches up with RP-118: the skill
+source moves from the dead web.looki.ai URL to the looki-ai/looki-skills
+GitHub repo (baseline sha256 prefix 4e7add06a36b8b8a) and the platform
+api-reference page hash (c4e2d875d39c8838) is recorded as a second
+warn-only drift signal. The known-path matrix probes /events/latest
+instead of the deprecated /realtime/latest-event, whose deprecation
+detail marker is asserted at warn level (HTTP 400 code 105 counts as
+the retired state). New live checks cover /moments range mode and
+/journals flat mode page shapes with cursor round-trips, /chat/history
+start_time filtering and the limit=101 -> 422 cap, and /moments/search
+next_cursor presence plus the page/page_size vs limit/cursor
+combination rule (HTTP 400 code 100). MOMENT_TEXT joins
+KNOWN_JOURNAL_TYPES. Live probe exits 0 (38 requests); mutation checks
+on scratch copies fail loudly as required.
+
+Full story: docs/narrative/2026-12-22-probe-rebaseline.md
+
 ## 2026-12-22 — Models and parity findings refresh for Dec 2026 drift (OB-71681)
 
 Documentation-only refresh (no runtime files changed): models.py gains
