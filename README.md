@@ -12,7 +12,7 @@ memories, moments, photos, AI-generated highlights, and written journal entries.
 ## What It Does
 
 Looki L1 is a wearable camera that passively captures your daily life. This MCP server
-exposes your Looki data through 34 tools that AI assistants can use to answer questions like:
+exposes your Looki data through 35 tools that AI assistants can use to answer questions like:
 
 - "What did I do last Thursday?"
 - "Find the moment where I was at the coffee shop"
@@ -294,7 +294,7 @@ Expected startup output:
 ```
 looki-mcp: Verifying Looki base URL...
 looki-mcp: Base URL verified OK.
-[looki-mcp] Server running on http://0.0.0.0:3456/mcp (34 tools)
+[looki-mcp] Server running on http://0.0.0.0:3456/mcp (35 tools)
 ```
 
 The server validates your credentials before accepting connections — if anything is
@@ -449,6 +449,7 @@ LOOKI_MCP_BASE_URL=https://looki-mcp.yourdomain.com
 | `get_chat_history` | Past conversations with the Looki assistant (cursor-paged) | `limit`, `since`, `cursor` |
 | `get_day_context` | One date assembled across record types (moments, daily summary, health report, journals), per-section failure isolation | `date` |
 | `get_personal_context` | Standing context: memory overview + latest daily + latest weekly summary | — |
+| `get_range_timeline` | Per-day timeline over a range (daily summary, moments, journals per day) in an insight envelope with budget meta; 14-day cap, partial coverage labelled | `start_date`, `end_date`, `mode` |
 | `commitment_harvester` | To-do list mined from the follow-up sections of recent journals (recap "Suggestions for Today", audio "Action items" / "Follow-ups", older Actionable Suggestions / TODOs) plus explicit `TODO:` lines, by date; narration in entries with no such section is counted, never returned. `commitment_count` (= `total`) is the number of items returned | `days` |
 | `the_unwritten` | Significant moments on days with no event-level journal entry (the gaps in your story) | `days`, `min_significance` |
 | `places_of_my_life` | Places ranked by visits and time spent, from moment cover locations | `days`, `top_n` |

@@ -50,6 +50,7 @@ SUITES=(
   test_moment_files_pagination.py
   test_moments_range.py
   test_places_of_my_life.py
+  test_range_timeline.py
   test_realtime_describe.py
   test_scan.py
   test_storage_helpers.py

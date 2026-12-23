@@ -35,6 +35,15 @@ def _handler(request):
     path = request.url.path
     params = dict(request.url.params)
     if path == "/moments":
+        if "start_date" in params:
+            day = params["start_date"]
+            return httpx.Response(200, json={"code": 0, "detail": "ok", "data": {
+                "items": [{"id": "m-range", "title": "Range", "date": day,
+                           "start_time": f"{day}T08:00:00-05:00",
+                           "end_time": f"{day}T08:30:00-05:00",
+                           "audio_summary": LONG_TEXT}],
+                "has_more": False, "next_cursor": None,
+            }})
         return httpx.Response(200, json={"code": 0, "detail": "ok", "data": [
             {"id": "m1", "title": "Morning", "audio_summary": LONG_TEXT},
         ]})
@@ -52,6 +61,14 @@ def _handler(request):
     if path == "/health-reports":
         return httpx.Response(500, json={"code": 100, "detail": "boom", "data": None})
     if path == "/journals":
+        if "start_date" in params:
+            day = params["start_date"]
+            return httpx.Response(200, json={"code": 0, "detail": "ok", "data": {
+                "items": [{"id": "j-range", "date": day, "type": "DIARY",
+                           "title": "Range entry", "content": LONG_TEXT,
+                           "media_items": []}],
+                "has_more": False, "next_cursor": None,
+            }})
         return httpx.Response(200, json={"code": 0, "detail": "ok", "data": {
             "items": [{"date": "2026-11-08", "journals": [
                 {"id": "j1", "date": "2026-11-08", "type": "DIARY", "content": LONG_TEXT, "media_items": []},
@@ -129,6 +146,35 @@ def main() -> int:
         return await tools["get_day_context"]("not-a-date")
 
     assert _run_tool(bad_date).startswith("Error:")
+
+    # get_range_timeline (OB-71683): per-day sections in an insight
+    # envelope with budget meta; index spine vs summary content.
+    async def range_index(tools):
+        return await tools["get_range_timeline"]("2026-11-07", "2026-11-08")
+
+    out3 = json.loads(_run_tool(range_index))
+    assert out3["meta"]["days_scanned"] == 2
+    assert out3["meta"]["calls_used"] == 3, out3["meta"]
+    assert out3["meta"]["capped"] is None
+    rdays = {d["date"]: d["sections"] for d in out3["data"]["days"]}
+    assert rdays["2026-11-08"]["daily_summary"]["data"][0]["summary"] == LONG_TEXT
+    assert rdays["2026-11-07"]["moments"]["data"]["count"] == 1
+    assert rdays["2026-11-08"]["moments"]["data"]["count"] == 0
+    assert rdays["2026-11-07"]["moments"]["data"]["partial"] is False
+    assert rdays["2026-11-07"]["journals"]["data"]["entry_count"] == 1
+    assert "content" not in rdays["2026-11-07"]["journals"]["data"]["entries"][0]
+
+    async def range_summary(tools):
+        return await tools["get_range_timeline"]("2026-11-07", "2026-11-08", mode="summary")
+
+    out4 = json.loads(_run_tool(range_summary))
+    rdays4 = {d["date"]: d["sections"] for d in out4["data"]["days"]}
+    assert rdays4["2026-11-07"]["journals"]["data"]["entries"][0]["content"] == LONG_TEXT
+
+    async def range_over_cap(tools):
+        return await tools["get_range_timeline"]("2026-11-01", "2026-11-15")
+
+    assert "capped at 14 days" in _run_tool(range_over_cap)
 
     print("PASS composites (labeled sections, failure isolation, latest-item selection, date validation)")
     return 0
