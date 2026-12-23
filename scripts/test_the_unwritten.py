@@ -92,9 +92,9 @@ def test_gather_reads_journals_feed_not_retired_by_date():
             d = request.url.params["on_date"]
             return httpx.Response(200, json={"code": 0, "detail": "ok", "data": [_moment(d, d)]})
         return httpx.Response(200, json={"code": 0, "detail": "ok", "data": {
-            "items": [{"date": "2026-11-10", "start_date": None, "journals": [
-                {"id": "j", "type": "DIARY", "date": "2026-11-10"}]}],
-            "next_cursor_id": None, "has_more": False}})
+            "items": [
+                {"id": "j", "type": "DIARY", "date": "2026-11-10"}],
+            "next_cursor": None, "has_more": False}})
     saved = (mem.get_client, mem._days_ago_local, mem._today_local)
     mem.get_client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://x")  # type: ignore
     mem._days_ago_local = lambda days: "2026-11-09"  # type: ignore

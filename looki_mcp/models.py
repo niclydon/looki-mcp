@@ -429,8 +429,15 @@ class JournalMediaItem(BaseModel):
 
 
 class JournalEntryModel(BaseModel):
-    """A single journal entry. Returned both embedded in JournalDayBucketModel.journals
-    and bare from GET /journals/{id}.
+    """A single journal entry. Returned flat in the documented GET /journals
+    mode, embedded in JournalDayBucketModel.journals in the legacy bucket
+    mode, and bare from GET /journals/{id}.
+
+    Flat-mode entries (verified live 2026-12-22) carry exactly: id, type,
+    title, content, description, date, recorded_at, created_at,
+    media_items, tz — no `start_date` and no bucket fields, so multi-day
+    range information the bucket mode surfaced via the bucket's
+    start_date is not present per-entry in flat mode.
 
     Types observed 2026-07: DIARY, YESTERDAY_RECAP, DIETARY, AUDIO_SUMMARY,
     COMIC_PAGE, WEEKLY_JOURNAL, SYSTEM_POST.
@@ -460,10 +467,12 @@ class JournalEntryModel(BaseModel):
 
 
 class JournalDayBucketModel(BaseModel):
-    """One day-grouping in the journals feed. The retired /journals/by_date
-    endpoint returned this shape as a bare list. NOTE: a single
-    calendar date can yield MULTIPLE buckets (e.g. a multi-day STORYBOARD plus the
-    regular single-day bucket)."""
+    """One day-grouping in the LEGACY bucket mode of the journals feed
+    (undocumented; no production code path requests it since OB-71679).
+    The retired /journals/by_date endpoint returned this shape as a bare
+    list. NOTE: a single calendar date can yield MULTIPLE buckets (e.g. a
+    multi-day STORYBOARD plus the regular single-day bucket). Kept for
+    historical fixtures and the _flatten_buckets compatibility shim."""
 
     date: str
     start_date: str | None = None  # set on buckets that hold a multi-day entry
@@ -478,18 +487,39 @@ class JournalCalendarDayModel(BaseModel):
 
 
 class JournalsFeedResponse(BaseModel):
-    """GET /journals. `next_cursor_id` is a DATE string (not an opaque id) — pass it
-    back as the `cursor_date` query param to page into older history.
+    """GET /journals — CANONICAL flat mode (documented, OB-71679).
 
-    Query `sort_order` live enum: **asc | desc** (lowercase only).
+    Query params: `start_date` / `end_date` (YYYY-MM-DD window), `limit`,
+    `cursor` (opaque, from a previous response's `next_cursor`), and
+    `sort` (**asc | desc**, lowercase only). The response is FLAT:
+    `items` are journal entries directly (see JournalEntryModel for the
+    field set; no start_date/bucket fields), plus `has_more` and the
+    opaque `next_cursor` (cursor round-trip verified live 2026-12-22).
+
+    Legacy bucket mode (undocumented, historical only): the parameter
+    set max_days / cursor_date / sort_order returned day buckets
+    {items: [{date, start_date, journals: [...]}], has_more,
+    next_cursor_id} where `next_cursor_id` was a DATE string. No
+    production code path uses it since OB-71679; tools re-express
+    day-grouping and date resumability client-side over flat pages.
     """
+
+    items: list[JournalEntryModel]
+    next_cursor: str | None = None
+    has_more: bool | None = None
+
+
+class LegacyJournalsBucketFeedResponse(BaseModel):
+    """GET /journals in the legacy undocumented bucket mode. Historical
+    documentation only; see JournalsFeedResponse for the canonical flat
+    mode."""
 
     items: list[JournalDayBucketModel]
     next_cursor_id: str | None = None
     has_more: bool | None = None
 
 
-# /journals            returns: JournalsFeedResponse  (params: cursor_date, max_days≤31, sort_order=asc|desc)
+# /journals            returns: JournalsFeedResponse  (flat mode params: start_date, end_date, limit, cursor, sort=asc|desc)
 # /journals/calendar   returns: list[JournalCalendarDayModel]  (params: start_date, end_date)
 # RETIRED 2026-11-09: GET /journals/by_date returns HTTP 400, envelope code
 # 105; use GET /journals instead. The old bare-list shape is historical only.

@@ -71,17 +71,24 @@ def test_gather_uses_journals_feed_not_retired_by_date():
         seen.append((request.url.path, dict(request.url.params)))
         assert not request.url.path.endswith("/journals/by_date")
         return httpx.Response(200, json={"code": 0, "detail": "ok", "data": {
-            "items": [{"date": "2026-11-09", "start_date": None, "journals": [
-                {"id": "j1", "type": "AUDIO_SUMMARY", "date": "2026-11-09", "content": "TODO: call Ana"}]}],
-            "next_cursor_id": None, "has_more": False}})
+            "items": [
+                {"id": "j1", "type": "AUDIO_SUMMARY", "date": "2026-11-09", "content": "TODO: call Ana"}],
+            "next_cursor": None, "has_more": False}})
     saved = prod.get_client
+    saved_days_ago, saved_today = prod._days_ago_local, prod._today_local
     prod.get_client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://x")  # type: ignore
+    prod._days_ago_local = lambda days: "2026-10-26"  # type: ignore
+    prod._today_local = lambda: "2026-11-09"  # type: ignore
     try:
         entries, meta = asyncio.run(prod._gather_journal_entries(14))
     finally:
         prod.get_client = saved
+        prod._days_ago_local, prod._today_local = saved_days_ago, saved_today
     assert [p for p, _ in seen] == ["/journals"], seen
-    assert seen[0][1]["max_days"] == "14"
+    # Flat mode (OB-71679): documented window params, no legacy params.
+    assert "start_date" in seen[0][1] and "end_date" in seen[0][1]
+    for legacy in ("max_days", "cursor_date", "sort_order"):
+        assert legacy not in seen[0][1], legacy
     assert entries[0]["id"] == "j1" and entries[0]["bucket_date"] == "2026-11-09"
     assert meta == {"calls_used": 1, "days_scanned": 14, "capped": None}
 

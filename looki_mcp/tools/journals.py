@@ -2,14 +2,22 @@
 
 The Looki `/journals` family exposes AI-generated long-form text recaps (diary
 summaries, dietary/meeting analysis) plus a new class of AI-generated images.
-Unlike `/moments` (raw captured media), journal entries are grouped into
-per-day *buckets*, and the feed's pagination cursor is a DATE string. See
-journals_api_findings.md for the validated mapping.
+Unlike `/moments` (raw captured media), journal entries are consumed from the
+documented FLAT paginated mode of GET /journals
+(`start_date` / `end_date` / `limit` / `cursor` / `sort`), which returns flat
+entries plus an opaque `next_cursor` (OB-71679, Dec 2026). The legacy bucket
+mode (per-day buckets paged by a date cursor) is undocumented and no
+production code path calls it anymore;
+day-grouping and date-based resumability are re-expressed client-side over
+flat pages (see `_collect_journal_days`). See journals_api_findings.md for the
+validated mapping.
 
 This module holds the four raw endpoint mirrors AND four timezone-aware /
 client-side composites (recent, today, backfill, search). The reshaping helpers
 (`_flatten_buckets`, `_shape_entry`, `_by_type_counts`) are module-level so they
 can be unit-tested without a server (see scripts/test_journals_helpers.py).
+`_flatten_buckets` is kept as a compatibility shim: it flattens legacy bucket
+fixtures AND passes flat entries through, annotating each with `bucket_date`.
 
 Looki content is never truncated in this server (operator rule, 2026-11-09):
 `summary` mode returns entry content in full. Pass `mode="full"` for the
@@ -39,10 +47,13 @@ _BACKFILL_MODES = {"index", "summary"}
 # Cap the per-object manifest in backfill_journal_media's response so a large
 # sweep returns counts + a sample rather than thousands of report dicts.
 _BACKFILL_OBJECTS_CAP = 250
-# Arbitrary-date lookups page the feed rather than walking unbounded history.
-# Each request returns at most 31 distinct days.
+# Arbitrary-date lookups use the flat mode's exact date range and page the
+# opaque cursor only within that one date, bounded so a pathological feed
+# cannot walk unbounded history.
 _DATE_SCAN_MAX_PAGES = 6
-_DATE_SCAN_PAGE_DAYS = 31
+# Flat-mode page size: GET /journals?limit=100 verified live 2026-12-22
+# (returns 100 flat entries). This is the page size for every flat fetch.
+_FLAT_LIMIT = 100
 
 # Media temporary_url paths look like /processed/<category>/<file>.jpg — the
 # category encodes provenance (dietary_image, user_event_diary_image, etc.).
@@ -58,37 +69,198 @@ def _media_category(url: Any) -> str | None:
 
 
 def _flatten_buckets(data: Any) -> list[dict]:
-    """Flattens the Looki day-bucket structure into a flat list of entries.
+    """Normalizes a journals payload into a flat list of entries.
 
-    The `/journals` feed wraps entries in per-day buckets
-    (`{date, start_date, journals: [...]}`), and a single calendar date can yield
-    MULTIPLE buckets (e.g. a multi-day STORYBOARD plus the single-day bucket).
-    Each emitted entry is annotated with `bucket_date` / `bucket_start_date` so
-    its grouping survives flattening. Tolerates the feed dict shape
-    (`{items: [...]}`), the bare `DayBucket[]` shape,
-    or junk (returns []).
+    Compatibility shim covering both feed shapes:
+
+    - Legacy bucket shape: items are per-day buckets
+      (`{date, start_date, journals: [...]}`); entries are unwrapped. A single
+      calendar date could yield MULTIPLE buckets (e.g. a multi-day STORYBOARD
+      plus the single-day bucket).
+    - Flat shape (canonical since OB-71679): items ARE the entries; each is
+      passed through unchanged apart from the annotations below.
+
+    Each emitted entry is annotated with `bucket_date` / `bucket_start_date`
+    (from the bucket, or from the entry's own `date` / `start_date` in flat
+    mode) so downstream grouping logic survives either shape. Tolerates the
+    feed dict shape (`{items: [...]}`), a bare list, or junk (returns []).
     """
     if isinstance(data, dict):
-        buckets = data.get("items") or []
+        items = data.get("items") or []
     elif isinstance(data, list):
-        buckets = data
+        items = data
     else:
         return []
 
     entries: list[dict] = []
-    for bucket in buckets:
-        if not isinstance(bucket, dict):
+    for item in items:
+        if not isinstance(item, dict):
             continue
-        bucket_date = bucket.get("date")
-        bucket_start = bucket.get("start_date")
-        for entry in bucket.get("journals") or []:
-            if not isinstance(entry, dict):
-                continue
-            annotated = dict(entry)
-            annotated["bucket_date"] = bucket_date
-            annotated["bucket_start_date"] = bucket_start
+        if isinstance(item.get("journals"), list):
+            bucket_date = item.get("date")
+            bucket_start = item.get("start_date")
+            for entry in item.get("journals") or []:
+                if not isinstance(entry, dict):
+                    continue
+                annotated = dict(entry)
+                annotated["bucket_date"] = bucket_date
+                annotated["bucket_start_date"] = bucket_start
+                entries.append(annotated)
+        else:
+            annotated = dict(item)
+            annotated.setdefault("bucket_date", item.get("date"))
+            annotated.setdefault("bucket_start_date", item.get("start_date"))
             entries.append(annotated)
     return entries
+
+
+def _flat_params(
+    *,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    limit: int = _FLAT_LIMIT,
+    cursor: str | None = None,
+    sort: str = "desc",
+) -> dict[str, str | int]:
+    """Builds the documented flat-mode query params for GET /journals."""
+    params: dict[str, str | int] = {"limit": limit, "sort": sort}
+    if start_date is not None:
+        params["start_date"] = start_date
+    if end_date is not None:
+        params["end_date"] = end_date
+    if cursor is not None:
+        params["cursor"] = cursor
+    return params
+
+
+async def _fetch_flat_page(
+    client: Any,
+    params: dict[str, str | int],
+    *,
+    governed: bool = False,
+) -> Any:
+    """Fetches one flat-mode page of GET /journals and unwraps the envelope."""
+    if governed:
+        response = await governed_get(client, "/journals", params=params)
+    else:
+        response = await client.get("/journals", params=params)
+    return unwrap(response)
+
+
+async def _fetch_flat_range(
+    client: Any,
+    *,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    sort: str = "desc",
+    governed: bool = False,
+    max_pages: int = 12,
+) -> tuple[list[dict], bool, int]:
+    """Fetches every flat entry in a date range, following the opaque cursor.
+
+    Returns (entries, reached_end, pages_fetched). `reached_end` is False
+    when pagination stopped on the page cap or a stalled/missing cursor
+    while upstream still reported more.
+    """
+    entries: list[dict] = []
+    cursor: str | None = None
+    pages = 0
+    reached_end = False
+    while pages < max_pages:
+        data = await _fetch_flat_page(
+            client,
+            _flat_params(start_date=start_date, end_date=end_date, cursor=cursor, sort=sort),
+            governed=governed,
+        )
+        pages += 1
+        entries.extend(_flatten_buckets(data))
+        has_more = data.get("has_more") if isinstance(data, dict) else False
+        next_cursor = data.get("next_cursor") if isinstance(data, dict) else None
+        if not has_more:
+            reached_end = True
+            break
+        if not next_cursor or next_cursor == cursor:
+            break
+        cursor = next_cursor
+    return entries, reached_end, pages
+
+
+async def _collect_journal_days(
+    client: Any,
+    *,
+    max_days: int,
+    resume_date: str | None = None,
+    sort: str = "desc",
+    governed: bool = False,
+    max_pages: int = 12,
+) -> dict:
+    """Collects entries for up to `max_days` distinct days via flat mode.
+
+    Day-grouping is re-expressed client-side: pages are followed until the
+    collected entries span more than `max_days` distinct dates, at which
+    point the overflow day is dropped whole (never split a day) and its
+    date becomes the resume date. `resume_date` (inclusive) seeds the
+    window: for desc it is sent as `end_date`, for asc as `start_date`.
+
+    Returns {entries, days_covered, next_cursor_date, has_more,
+    pages_fetched, reached_end}. `next_cursor_date` is the first
+    not-yet-returned date (or, when the page cap stopped the walk mid-day,
+    the last partially-returned date, so a resume re-reads that day rather
+    than skipping the rest of it); None when the feed is exhausted.
+    """
+    entries: list[dict] = []
+    seen_dates: list[str] = []
+    cursor: str | None = None
+    pages = 0
+    reached_end = False
+    next_cursor_date: str | None = None
+    while pages < max_pages:
+        params = _flat_params(
+            start_date=resume_date if sort == "asc" else None,
+            end_date=resume_date if sort != "asc" else None,
+            cursor=cursor,
+            sort=sort,
+        )
+        data = await _fetch_flat_page(client, params, governed=governed)
+        pages += 1
+        page_entries = _flatten_buckets(data)
+        overflow_date: str | None = None
+        for entry in page_entries:
+            day = _date_prefix(entry.get("date")) or _date_prefix(entry.get("bucket_date"))
+            if day and day not in seen_dates:
+                if len(seen_dates) >= max_days:
+                    overflow_date = day
+                    break
+                seen_dates.append(day)
+            entries.append(entry)
+        has_more = data.get("has_more") if isinstance(data, dict) else False
+        next_cursor = data.get("next_cursor") if isinstance(data, dict) else None
+        if overflow_date is not None:
+            next_cursor_date = overflow_date
+            break
+        if not has_more:
+            reached_end = True
+            break
+        if not next_cursor or next_cursor == cursor:
+            # Upstream stalled mid-window: resume from the last seen date.
+            next_cursor_date = seen_dates[-1] if seen_dates else resume_date
+            break
+        cursor = next_cursor
+    else:
+        # Page cap hit while more may remain: resume from the last
+        # (possibly partial) day seen.
+        if seen_dates:
+            next_cursor_date = seen_dates[-1]
+    if reached_end:
+        next_cursor_date = None
+    return {
+        "entries": entries,
+        "days_covered": len(seen_dates),
+        "next_cursor_date": next_cursor_date,
+        "has_more": not reached_end,
+        "pages_fetched": pages,
+        "reached_end": reached_end,
+    }
 
 
 def _shape_media(item: dict, journal_id: str | None = None, date: str | None = None, idx: int = 0) -> dict:
@@ -240,11 +412,23 @@ def _entry_search_match(entry: dict, terms: list[str]) -> tuple[bool, str | None
 
 
 def _bucket_count(data: Any) -> int:
-    if isinstance(data, list):
-        return len(data)
-    if isinstance(data, dict):
-        return len(data.get("items") or [])
-    return 0
+    """Counts day-groups in a journals payload.
+
+    Flat mode has no buckets; entries are regrouped client-side by
+    (date, start_date), so a single date with one multi-day entry and
+    regular entries counts as the groups the legacy feed would have
+    produced. A bare entry list counts its distinct groups; a feed dict
+    counts the groups across its items.
+    """
+    entries = _flatten_buckets(data)
+    groups = {
+        (
+            _date_prefix(e.get("date")) or _date_prefix(e.get("bucket_date")),
+            _date_prefix(e.get("start_date")) or _date_prefix(e.get("bucket_start_date")),
+        )
+        for e in entries
+    }
+    return len(groups) if entries else 0
 
 
 def _date_prefix(value: Any) -> str | None:
@@ -252,59 +436,47 @@ def _date_prefix(value: Any) -> str | None:
 
 
 async def _journals_for_date(client: Any, target_date: str) -> tuple[list[dict], int, bool]:
-    """Scan a bounded window of the date-cursor feed for one calendar date."""
-    # Retirement note: Looki retired GET /journals/by_date on 2026-11-09.
+    """Returns the flat entries for one calendar date.
+
+    The documented flat mode takes an exact date range, so this queries
+    start_date=end_date=target_date directly instead of scanning the feed
+    (retirement note: Looki retired GET /journals/by_date on 2026-11-09,
+    and the legacy bucket scan this replaces paged up to 186 feed days).
+    Pages within the date are followed via the opaque cursor, bounded by
+    _DATE_SCAN_MAX_PAGES. Returns (entries, pages_fetched, capped) where
+    `capped` means upstream reported more but pagination stopped early
+    (page cap or a stalled/missing cursor), so an empty result is not
+    authoritative.
+    """
     cursor: str | None = None
     matching: list[dict] = []
     pages = 0
-    exhausted = False
+    capped = False
 
     while pages < _DATE_SCAN_MAX_PAGES:
-        params: dict[str, str | int] = {"max_days": _DATE_SCAN_PAGE_DAYS}
-        if cursor:
-            params["cursor_date"] = cursor
-        response = await governed_get(client, "/journals", params=params)
-        data = unwrap(response)
+        data = await _fetch_flat_page(
+            client,
+            _flat_params(start_date=target_date, end_date=target_date, cursor=cursor),
+            governed=True,
+        )
         pages += 1
-        buckets = data.get("items") or [] if isinstance(data, dict) else []
-        page_days: list[str] = []
-        for bucket in buckets:
-            if not isinstance(bucket, dict):
-                continue
-            bucket_date = bucket.get("date")
-            bucket_day = _date_prefix(bucket_date)
-            if bucket_day:
-                page_days.append(bucket_day)
-            entries = bucket.get("journals") or []
-            selected = [
-                entry for entry in entries
-                if isinstance(entry, dict)
-                and (_date_prefix(entry.get("date")) or bucket_day) == target_date
-            ]
-            if selected:
-                selected_bucket = dict(bucket)
-                selected_bucket["journals"] = selected
-                matching.append(selected_bucket)
-
-        if matching:
-            break
-        next_cursor = data.get("next_cursor_id") if isinstance(data, dict) else None
+        for entry in _flatten_buckets(data):
+            day = _date_prefix(entry.get("date")) or _date_prefix(entry.get("bucket_date"))
+            if day == target_date:
+                matching.append(entry)
         has_more = data.get("has_more") if isinstance(data, dict) else False
-        # The feed is newest-first. Once the oldest bucket in a page is older
-        # than the target, later pages cannot contain it.
-        if page_days and min(page_days) < target_date:
-            exhausted = True
-            break
+        next_cursor = data.get("next_cursor") if isinstance(data, dict) else None
         if not has_more:
-            exhausted = True
             break
         if not next_cursor or next_cursor == cursor:
-            # Upstream stalled before reaching the requested day. This is not
-            # an authoritative empty result; expose it as a capped scan.
+            # Upstream stalled before finishing the date. This is not an
+            # authoritative complete result; expose it as a capped scan.
+            capped = True
             break
         cursor = next_cursor
+    else:
+        capped = True
 
-    capped = not matching and not exhausted
     return matching, pages, capped
 
 
@@ -395,9 +567,9 @@ def normalize_date(value: Any) -> str | None:
 
 
 def normalize_sort_order(sort_order: str) -> str | None:
-    """Map agent-facing sort_order to the live API wire value.
+    """Map agent-facing sort_order to the flat-mode `sort` wire value.
 
-    Live Open API (2026-07) accepts only lowercase ``asc`` | ``desc``.
+    The documented flat mode accepts only lowercase ``asc`` | ``desc``.
     Agents may still pass ASC/DESC aliases; those are normalized here.
     Returns None when the value is not a recognized order.
     """
@@ -426,14 +598,17 @@ def register_journals_tools(mcp: FastMCP) -> None:
         Defaults to summary mode; entry content is returned in full (Looki
         content is never truncated in this server). The
         response's `next_cursor_id` is a DATE — pass it back as `cursor_date` to fetch
-        the next older page (or use backfill_journals to do that automatically).
+        the next page (or use backfill_journals to do that automatically).
+        Internally the feed is read in the documented flat mode and regrouped
+        by date client-side; the date cursor is derived from the first
+        not-yet-returned entry's date.
 
         Args:
             cursor_date: Page cursor (YYYY-MM-DD) from a previous response's next_cursor_id. Omit for the most recent entries.
             max_days: Number of distinct days to return. Between 1 and 31, default 7.
             sort_order: Day ordering. Accepts asc/desc or ASC/DESC (case-insensitive).
-                Wire protocol is lowercase; default DESC (newest first; param omitted).
-            mode: Detail level — 'index' (id/title spine), 'summary' (full content, default), or 'full' (verbatim API payload with raw day-buckets).
+                Sent upstream as the flat-mode `sort` param (lowercase).
+            mode: Detail level — 'index' (id/title spine), 'summary' (full content, default), or 'full' (verbatim API payload: one flat-mode page).
         """
         if not (1 <= max_days <= 31):
             return "Error: max_days must be between 1 and 31."
@@ -443,25 +618,30 @@ def register_journals_tools(mcp: FastMCP) -> None:
         if mode not in _MODES:
             return f"Error: mode must be one of {sorted(_MODES)}."
         try:
-            params: dict[str, str | int] = {"max_days": max_days}
-            if cursor_date is not None:
-                params["cursor_date"] = cursor_date
-            # Default newest-first: omit sort_order (API default). Only send
-            # lowercase wire value when requesting oldest-first.
-            if wire_order != "desc":
-                params["sort_order"] = wire_order
             async with get_client() as client:
-                response = await client.get("/journals", params=params)
-                data = unwrap(response)
-            if mode == "full":
-                return json.dumps(data, indent=2)
-            entries = _flatten_buckets(data)
+                if mode == "full":
+                    data = await _fetch_flat_page(
+                        client,
+                        _flat_params(
+                            start_date=cursor_date if wire_order == "asc" else None,
+                            end_date=cursor_date if wire_order != "asc" else None,
+                            sort=wire_order,
+                        ),
+                    )
+                    return json.dumps(data, indent=2)
+                collected = await _collect_journal_days(
+                    client,
+                    max_days=max_days,
+                    resume_date=cursor_date,
+                    sort=wire_order,
+                )
+            entries = collected["entries"]
             out = {
                 "max_days": max_days,
                 "entry_count": len(entries),
                 "by_type": _by_type_counts(entries),
-                "next_cursor_id": data.get("next_cursor_id") if isinstance(data, dict) else None,
-                "has_more": data.get("has_more") if isinstance(data, dict) else None,
+                "next_cursor_id": collected["next_cursor_date"],
+                "has_more": collected["has_more"],
                 "entries": [_shape_entry(e, mode) for e in entries],
             }
             return json.dumps(out, indent=2)
@@ -492,15 +672,16 @@ def register_journals_tools(mcp: FastMCP) -> None:
     @mcp.tool
     async def get_journals_by_date(date: str, mode: str = "summary") -> str:
         """
-        Returns all journal entries for one specific date. The tool scans at most six
-        pages (186 feed days) of GET /journals because its cursor cannot jump to an
-        arbitrary date. A date may carry several entries and occasionally multiple
-        buckets (e.g. a multi-day storyboard); older dates beyond the scan window
-        return an empty result with scan_capped=true.
+        Returns all journal entries for one specific date. The documented
+        flat mode of GET /journals takes an exact date range, so the tool
+        queries that date directly (at most six flat pages within the date).
+        A date may carry several entries and occasionally multiple day-groups
+        (e.g. a multi-day storyboard, counted in bucket_count); a result
+        cut short by the page cap returns scan_capped=true.
 
         Args:
             date: The date to retrieve, in YYYY-MM-DD format (unpadded month/day accepted and canonicalized).
-            mode: Detail level — 'index', 'summary' (default), or 'full' (verbatim payload).
+            mode: Detail level — 'index', 'summary' (default), or 'full' (verbatim payload: the flat entry list).
         """
         if mode not in _MODES:
             return f"Error: mode must be one of {sorted(_MODES)}."
@@ -513,7 +694,7 @@ def register_journals_tools(mcp: FastMCP) -> None:
                 data, pages, capped = await _journals_for_date(client, date)
             if mode == "full":
                 return json.dumps(data, indent=2)
-            entries = _flatten_buckets(data)
+            entries = data
             out = {
                 "date": date,
                 "bucket_count": _bucket_count(data),
@@ -579,10 +760,14 @@ def register_journals_tools(mcp: FastMCP) -> None:
         end_utc = _today_utc()
         start_utc = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
         try:
+            # Flat mode takes an explicit range: cover the union of the
+            # local and UTC windows so neither timezone's "today" is missed.
             async with get_client() as client:
-                response = await client.get("/journals", params={"max_days": days})
-                data = unwrap(response)
-            entries = _flatten_buckets(data)
+                entries, reached_end, _pages = await _fetch_flat_range(
+                    client,
+                    start_date=min(start_local, start_utc),
+                    end_date=max(end_local, end_utc),
+                )
             out = {
                 "period": {
                     "days": days,
@@ -594,8 +779,12 @@ def register_journals_tools(mcp: FastMCP) -> None:
                 },
                 "entry_count": len(entries),
                 "by_type": _by_type_counts(entries),
-                "next_cursor_id": data.get("next_cursor_id") if isinstance(data, dict) else None,
-                "has_more": data.get("has_more") if isinstance(data, dict) else None,
+                "next_cursor_id": (
+                    None
+                    if reached_end or not entries
+                    else _date_prefix(entries[-1].get("date"))
+                ),
+                "has_more": not reached_end,
                 "entries": [_shape_entry(e, mode) for e in entries],
             }
             return json.dumps(out, indent=2)
@@ -607,8 +796,9 @@ def register_journals_tools(mcp: FastMCP) -> None:
         """
         Returns today's journal entries, with the daily recap (YESTERDAY_RECAP) surfaced
         first when present. "Today" is computed in the configured timezone
-        (LOOKI_USER_TIMEZONE), or UTC if unset. Scans at most six pages (186 feed days)
-        of GET /journals. Use for "what does my journal say about today?" or "give me
+        (LOOKI_USER_TIMEZONE), or UTC if unset. Queries that date directly in
+        the flat mode of GET /journals (at most six pages within the date).
+        Use for "what does my journal say about today?" or "give me
         today's recap".
 
         Args:
@@ -622,7 +812,7 @@ def register_journals_tools(mcp: FastMCP) -> None:
         try:
             async with get_client() as client:
                 data, pages, capped = await _journals_for_date(client, date_local)
-            entries = _flatten_buckets(data)
+            entries = list(data)
             # Lead with the flagship daily narrative; stable sort keeps the rest in order.
             entries.sort(key=lambda e: 0 if e.get("type") == "YESTERDAY_RECAP" else 1)
             out = {
@@ -647,18 +837,20 @@ def register_journals_tools(mcp: FastMCP) -> None:
         max_pages: int = 6,
     ) -> str:
         """
-        Walks the journal feed backwards through history in one call, following the date
-        cursor across pages until it runs out or hits a cap. Use to load deep history
+        Walks the journal feed backwards through history in one call, following the
+        flat-mode pages until it runs out or hits a cap. Use to load deep history
         ("everything from the last two months"). Defaults to 'index' mode (id/title spine,
         no content) because this is the highest-volume call. To bound output, 'full' is
         not offered here — read individual entries in full with get_journal_entry. Returns
-        `next_cursor_date` so you can resume deeper.
+        `next_cursor_date` so you can resume deeper: it is derived from the flat
+        pages as the first not-yet-returned date (or the last partially-returned
+        date when the page cap stopped the walk mid-day).
 
         Args:
-            cursor_date: Start paging strictly before this date (YYYY-MM-DD). Omit to start at the most recent entries.
+            cursor_date: Resume date (YYYY-MM-DD) from a previous response's next_cursor_date. Omit to start at the most recent entries.
             max_total_days: Hard cap on distinct days to fetch. Between 1 and 93, default 31.
             mode: Detail level — 'index' (default) or 'summary' (full content). 'full' is intentionally disallowed for this high-volume tool.
-            max_pages: Hard cap on API requests (each up to 31 days). Between 1 and 12, default 6.
+            max_pages: Hard cap on API requests (each up to 100 flat entries). Between 1 and 12, default 6.
         """
         if not (1 <= max_total_days <= 93):
             return "Error: max_total_days must be between 1 and 93."
@@ -667,44 +859,37 @@ def register_journals_tools(mcp: FastMCP) -> None:
         if mode not in _BACKFILL_MODES:
             return f"Error: mode must be one of {sorted(_BACKFILL_MODES)} (use get_journal_entry for full content)."
         try:
+            async with get_client() as client:
+                collected = await _collect_journal_days(
+                    client,
+                    max_days=max_total_days,
+                    resume_date=cursor_date,
+                    max_pages=max_pages,
+                )
+            # Dedupe by id: a resume that re-reads a partial day (or an entry
+            # repeated across pages) must not double-count.
             all_entries: list[dict] = []
             seen_ids: set[str] = set()
             seen_dates: set[str] = set()
-            cursor = cursor_date
-            pages = 0
-            reached_end = False
-            async with get_client() as client:
-                while pages < max_pages and len(seen_dates) < max_total_days:
-                    remaining = max_total_days - len(seen_dates)
-                    params: dict[str, str | int] = {"max_days": min(31, remaining)}
-                    if cursor is not None:
-                        params["cursor_date"] = cursor
-                    # Sequential (not gathered) to respect the 60 req/min limit.
-                    response = await client.get("/journals", params=params)
-                    data = unwrap(response)
-                    pages += 1
-                    for entry in _flatten_buckets(data):
-                        eid = entry.get("id")
-                        if eid in seen_ids:
-                            continue
-                        seen_ids.add(eid)
-                        if entry.get("date"):
-                            seen_dates.add(entry["date"])
-                        all_entries.append(entry)
-                    cursor = data.get("next_cursor_id") if isinstance(data, dict) else None
-                    has_more = data.get("has_more") if isinstance(data, dict) else False
-                    if not has_more or not cursor:
-                        reached_end = True
-                        break
+            for entry in collected["entries"]:
+                eid = entry.get("id")
+                if eid is not None:
+                    if eid in seen_ids:
+                        continue
+                    seen_ids.add(eid)
+                day = _date_prefix(entry.get("date"))
+                if day:
+                    seen_dates.add(day)
+                all_entries.append(entry)
             dates = sorted(seen_dates)
             out = {
                 "entry_count": len(all_entries),
                 "days_covered": len(seen_dates),
                 "oldest_date": dates[0] if dates else None,
                 "newest_date": dates[-1] if dates else None,
-                "pages_fetched": pages,
-                "reached_end": reached_end,
-                "next_cursor_date": None if reached_end else cursor,
+                "pages_fetched": collected["pages_fetched"],
+                "reached_end": collected["reached_end"],
+                "next_cursor_date": collected["next_cursor_date"],
                 "by_type": _by_type_counts(all_entries),
                 "entries": [_shape_entry(e, mode) for e in all_entries],
             }
@@ -735,10 +920,17 @@ def register_journals_tools(mcp: FastMCP) -> None:
             return "Error: max_results must be between 1 and 25."
         terms = _search_terms(query)
         try:
+            # Flat mode with an explicit recent window: [today-days, today]
+            # in the configured timezone (the old distinct-days window and
+            # this calendar window differ only on days with no entries).
+            end_date = _today_local()
+            start_date = _days_ago_local(days)
             async with get_client() as client:
-                response = await client.get("/journals", params={"max_days": days})
-                data = unwrap(response)
-            entries = _flatten_buckets(data)
+                entries, _reached_end, _pages = await _fetch_flat_range(
+                    client,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
             matches: list[dict] = []
             for entry in entries:
                 matched, field, snippet_term = _entry_search_match(entry, terms)
@@ -813,7 +1005,7 @@ def register_journals_tools(mcp: FastMCP) -> None:
     ) -> str:
         """
         Sweeps journal history and captures ALL media into durable MinIO storage before
-        the short-lived (~10 min) URLs expire. Walks the feed backwards by date cursor
+        the short-lived (~10 min) URLs expire. Walks the flat-mode feed backwards
         (bounded by the same caps as backfill_journals) and stores every image it finds.
         Idempotent: already-stored media is skipped, so re-running is cheap. This is the
         tool to run to guarantee durable copies of historical journal media.
@@ -821,9 +1013,9 @@ def register_journals_tools(mcp: FastMCP) -> None:
         Requires MinIO to be configured (MINIO_* env vars); otherwise returns disabled.
 
         Args:
-            cursor_date: Start paging strictly before this date (YYYY-MM-DD). Omit to start at the most recent entries.
+            cursor_date: Resume date (YYYY-MM-DD) from a previous response's next_cursor_date. Omit to start at the most recent entries.
             max_total_days: Hard cap on distinct days to sweep. Between 1 and 93, default 31.
-            max_pages: Hard cap on API requests (each up to 31 days). Between 1 and 12, default 6.
+            max_pages: Hard cap on API requests (each up to 100 flat entries). Between 1 and 12, default 6.
             overwrite: Re-download and overwrite existing objects. Default False.
         """
         if not storage.minio_configured():
@@ -836,38 +1028,29 @@ def register_journals_tools(mcp: FastMCP) -> None:
             return "Error: max_pages must be between 1 and 12."
         try:
             seen_dates: set[str] = set()
-            cursor = cursor_date
-            pages = 0
-            reached_end = False
             entries_with_media = 0
             all_reports: list[dict] = []
             async with get_client() as client:
-                while pages < max_pages and len(seen_dates) < max_total_days:
-                    remaining = max_total_days - len(seen_dates)
-                    params: dict[str, str | int] = {"max_days": min(31, remaining)}
-                    if cursor is not None:
-                        params["cursor_date"] = cursor
-                    response = await client.get("/journals", params=params)
-                    data = unwrap(response)
-                    pages += 1
-                    for entry in _flatten_buckets(data):
-                        if entry.get("date"):
-                            seen_dates.add(entry["date"])
-                        if entry.get("media_items"):
-                            entries_with_media += 1
-                            all_reports.extend(await _capture_entry_media(entry, overwrite=overwrite))
-                    cursor = data.get("next_cursor_id") if isinstance(data, dict) else None
-                    has_more = data.get("has_more") if isinstance(data, dict) else False
-                    if not has_more or not cursor:
-                        reached_end = True
-                        break
+                collected = await _collect_journal_days(
+                    client,
+                    max_days=max_total_days,
+                    resume_date=cursor_date,
+                    max_pages=max_pages,
+                )
+                for entry in collected["entries"]:
+                    day = _date_prefix(entry.get("date"))
+                    if day:
+                        seen_dates.add(day)
+                    if entry.get("media_items"):
+                        entries_with_media += 1
+                        all_reports.extend(await _capture_entry_media(entry, overwrite=overwrite))
             return json.dumps(
                 {
                     "bucket": storage.get_bucket(),
                     "days_covered": len(seen_dates),
-                    "pages_fetched": pages,
-                    "reached_end": reached_end,
-                    "next_cursor_date": None if reached_end else cursor,
+                    "pages_fetched": collected["pages_fetched"],
+                    "reached_end": collected["reached_end"],
+                    "next_cursor_date": collected["next_cursor_date"],
                     "entries_with_media": entries_with_media,
                     **_capture_summary(all_reports),
                     "objects_total": len(all_reports),

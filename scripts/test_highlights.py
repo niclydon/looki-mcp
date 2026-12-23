@@ -54,38 +54,21 @@ def _entry(eid, etype, *, date="2026-10-10", recorded=None, created=None, title=
     }
 
 
-# Recorded-shape feed: day buckets wrapping a mixed-type journal set.
+# Recorded-shape feed: FLAT entries (documented mode, OB-71679) of a
+# mixed-type journal set.
 FEED = {
     "items": [
-        {
-            "date": "2026-10-12",
-            "start_date": None,
-            "journals": [
-                _entry("vlog1", "DAILY_VLOG", date="2026-10-12", recorded="2026-10-12T09:00:00-04:00", media=1),
-                _entry("diary1", "DIARY", date="2026-10-12"),
-                _entry("comic1", "COMIC_PAGE", date="2026-10-12", recorded="2026-10-12T18:00:00-04:00", media=1),
-            ],
-        },
-        {
-            "date": "2026-10-11",
-            "start_date": None,
-            "journals": [
-                _entry("plog1", "PLOG", date="2026-10-11", recorded="2026-10-11T10:00:00-04:00", media=2),
-                _entry("diet1", "DIETARY", date="2026-10-11"),
-                _entry("recap1", "YESTERDAY_RECAP", date="2026-10-11"),
-                _entry("story1", "STORYBOARD", date="2026-10-11"),
-                _entry("vlog2", "DAILY_VLOG", date="2026-10-11", recorded="2026-10-11T08:00:00-04:00"),
-            ],
-        },
-        {
-            "date": "2026-10-10",
-            "start_date": None,
-            "journals": [
-                _entry("comic2", "COMIC_PAGE", date="2026-10-10", recorded="2026-10-10T20:00:00-04:00"),
-            ],
-        },
+        _entry("vlog1", "DAILY_VLOG", date="2026-10-12", recorded="2026-10-12T09:00:00-04:00", media=1),
+        _entry("diary1", "DIARY", date="2026-10-12"),
+        _entry("comic1", "COMIC_PAGE", date="2026-10-12", recorded="2026-10-12T18:00:00-04:00", media=1),
+        _entry("plog1", "PLOG", date="2026-10-11", recorded="2026-10-11T10:00:00-04:00", media=2),
+        _entry("diet1", "DIETARY", date="2026-10-11"),
+        _entry("recap1", "YESTERDAY_RECAP", date="2026-10-11"),
+        _entry("story1", "STORYBOARD", date="2026-10-11"),
+        _entry("vlog2", "DAILY_VLOG", date="2026-10-11", recorded="2026-10-11T08:00:00-04:00"),
+        _entry("comic2", "COMIC_PAGE", date="2026-10-10", recorded="2026-10-10T20:00:00-04:00"),
     ],
-    "next_cursor_id": "2026-10-09",
+    "next_cursor": "opaque-1",
     "has_more": True,
 }
 
@@ -107,7 +90,7 @@ def main() -> int:
     check(MAX_SCAN_PAGES >= 1 and MAX_SCAN_DAYS >= 1, "scan window caps are positive/bounded")
 
     entries = _flatten_buckets(FEED)
-    check(len(entries) == 9, f"fixture flattens to 9 entries (got {len(entries)})")
+    check(len(entries) == 9, f"flat fixture yields 9 entries (got {len(entries)})")
 
     print("test type filter")
     picked = filter_highlights(entries, 20)

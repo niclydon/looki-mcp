@@ -34,25 +34,27 @@ def test_walk_files_paginates_and_caps():
 
 def test_walk_journals_chunks_and_caps():
     call_count = [0]
+    seen_params = []
     def handler(request):
         call_count[0] += 1
+        seen_params.append(dict(request.url.params))
         if call_count[0] == 1:
-            # First call: return items with has_more=true and a date cursor
-            return httpx.Response(200, json={"code":0,"detail":"ok","data":{"items":[10,20],"next_cursor_id":"2026-06-15","has_more":True}})
+            # First call: flat page with has_more=true and an opaque cursor
+            return httpx.Response(200, json={"code":0,"detail":"ok","data":{"items":[10,20],"next_cursor":"opaque-1","has_more":True}})
         else:
             # Subsequent calls: return more items with has_more=false
-            return httpx.Response(200, json={"code":0,"detail":"ok","data":{"items":[30,40,50],"next_cursor_id":None,"has_more":False}})
+            return httpx.Response(200, json={"code":0,"detail":"ok","data":{"items":[30,40,50],"next_cursor":None,"has_more":False}})
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://x") as c:
             # Non-capped: should fetch both pages
-            full = await scan.walk_journals(c, cursor_date=None, max_days=40, max_calls=10)
+            full = await scan.walk_journals(c, max_days=40, max_calls=10, start_date="2026-05-07", end_date="2026-06-15")
 
             # Reset for capped test
             call_count[0] = 0
 
             # Capped: should stop after 1 call
-            capped = await scan.walk_journals(c, cursor_date=None, max_days=40, max_calls=1)
+            capped = await scan.walk_journals(c, max_days=40, max_calls=1, start_date="2026-05-07", end_date="2026-06-15")
             return full, capped
 
     full, capped = asyncio.run(run())
@@ -63,6 +65,15 @@ def test_walk_journals_chunks_and_caps():
     assert capped["items"] == [10,20], f"Expected capped items from first call, got {capped['items']}"
     assert capped["calls_used"] == 1, f"Expected 1 call when capped, got {capped['calls_used']}"
     assert capped["capped"] == "budget", f"Expected capped='budget', got {capped['capped']}"
+
+    # Flat-mode wire contract (OB-71679): documented params only, opaque
+    # cursor round-trips on page 2.
+    assert seen_params[0]["start_date"] == "2026-05-07" and seen_params[0]["end_date"] == "2026-06-15"
+    assert seen_params[0]["sort"] == "desc" and seen_params[0]["limit"] == "100"
+    assert seen_params[1]["cursor"] == "opaque-1"
+    for params in seen_params:
+        for legacy in ("max_days", "cursor_date", "sort_order", "next_cursor_id"):
+            assert legacy not in params, legacy
 
 def test_page_search_paginates_and_caps():
     call_count = [0]

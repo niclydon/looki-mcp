@@ -1,9 +1,10 @@
 """Unit tests for the pure journals reshaping helpers (no server, no .env).
 
-Covers the day-bucket -> entry flattening and the index/summary/full shaping that
-the journals tools depend on. These are the highest-risk pieces (the Looki
-/journals feed groups entries into day-buckets, and a single date can yield
-multiple buckets), so they're tested in isolation.
+Covers the entry normalization (legacy day-buckets AND the documented flat
+mode, OB-71679) and the index/summary/full shaping that the journals tools
+depend on. These are the highest-risk pieces (a single date can yield
+multiple day-groups, and flat pages must be regrouped client-side without
+splitting a day), so they're tested in isolation.
 
 Run: .venv/bin/python scripts/test_journals_helpers.py
 """
@@ -16,7 +17,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from looki_mcp.tools.journals import (  # noqa: E402
+    _bucket_count,
     _by_type_counts,
+    _collect_journal_days,
+    _flat_params,
     _flatten_buckets,
     _media_category,
     _shape_entry,
@@ -142,6 +146,60 @@ def main() -> int:
     print("test _shape_entry full = raw passthrough")
     full = _shape_entry(dietary, "full")
     check(full.get("content") == LONG, "full keeps verbatim untruncated content")
+
+    print("test flat mode (OB-71679)")
+    flat_feed = {
+        "items": [
+            _entry("f1", "DIARY", content="one", date="2026-06-18"),
+            _entry("f2", "MOMENT_TEXT", content="two", date="2026-06-18"),
+            _entry("f3", "DIARY", content="three", date="2026-06-17"),
+        ],
+        "next_cursor": "opaque-abc",
+        "has_more": True,
+    }
+    flat = _flatten_buckets(flat_feed)
+    check([e["id"] for e in flat] == ["f1", "f2", "f3"], "flat items pass through as entries")
+    check(all(e["bucket_date"] == e["date"] for e in flat), "flat entries get bucket_date from their own date")
+    check(_bucket_count(flat_feed) == 2, f"flat feed regroups to 2 day-groups (got {_bucket_count(flat_feed)})")
+    params = _flat_params(start_date="2026-06-01", end_date="2026-06-18", cursor="opaque-abc", sort="asc")
+    check(params == {"limit": 100, "sort": "asc", "start_date": "2026-06-01", "end_date": "2026-06-18", "cursor": "opaque-abc"},
+          f"_flat_params builds the documented param set (got {params})")
+
+    print("test _collect_journal_days day-boundary trimming + resume")
+    import asyncio as _asyncio
+
+    import httpx as _httpx
+
+    def _flat_page(entries, cursor, has_more):
+        return _httpx.Response(200, json={"code": 0, "detail": "ok", "data": {
+            "items": entries, "next_cursor": cursor, "has_more": has_more}})
+
+    pages = {
+        None: _flat_page([_entry("a", "DIARY", date="2026-06-18"), _entry("b", "DIARY", date="2026-06-17")], "c1", True),
+        "c1": _flat_page([_entry("c", "DIARY", date="2026-06-16"), _entry("d", "DIARY", date="2026-06-15")], None, False),
+    }
+
+    async def _collect():
+        async with _httpx.AsyncClient(transport=_httpx.MockTransport(
+                lambda req: pages[req.url.params.get("cursor")]), base_url="https://x") as client:
+            return await _collect_journal_days(client, max_days=3)
+
+    collected = _asyncio.run(_collect())
+    check([e["id"] for e in collected["entries"]] == ["a", "b", "c"],
+          f"overflow day dropped whole (got {[e['id'] for e in collected['entries']]})")
+    check(collected["next_cursor_date"] == "2026-06-15" and collected["has_more"] is True,
+          f"resume date is the first unreturned date (got {collected['next_cursor_date']})")
+    check(collected["days_covered"] == 3 and collected["pages_fetched"] == 2, "days/pages counted")
+
+    async def _collect_all():
+        async with _httpx.AsyncClient(transport=_httpx.MockTransport(
+                lambda req: pages[req.url.params.get("cursor")]), base_url="https://x") as client:
+            return await _collect_journal_days(client, max_days=31)
+
+    collected_all = _asyncio.run(_collect_all())
+    check(collected_all["reached_end"] is True and collected_all["next_cursor_date"] is None,
+          "exhausted feed -> reached_end, no resume date")
+    check(len(collected_all["entries"]) == 4, "all entries collected when days allow")
 
     print("test _media_category")
     check(_media_category("https://h/u/processed/dietary_image/123.jpg?x=y") == "dietary_image",

@@ -32,7 +32,8 @@ from looki_mcp.insight import llm
 from looki_mcp.insight.envelope import render
 from looki_mcp.insight.journal_mine import extract_todo_section
 from looki_mcp.insight.scan import walk_journals
-from looki_mcp.tools.journals import _flatten_buckets
+from looki_mcp.tools.convenience import _days_ago_local, _today_local
+from looki_mcp.tools.journals import _flatten_buckets  # flat-entry passthrough shim
 
 _MINED_TYPES = {"YESTERDAY_RECAP", "AUDIO_SUMMARY", "MANUAL_AUDIO_SUMMARY"}
 
@@ -82,9 +83,13 @@ def _harvest_commitments(entries: list[dict]) -> dict:
 
 
 async def _gather_journal_entries(days: int) -> tuple[list[dict], dict]:
-    max_calls = math.ceil(days / 31) + 1
+    max_calls = math.ceil(days / 10) + 2
     async with get_client() as client:
-        result = await walk_journals(client, cursor_date=None, max_days=days, max_calls=max_calls)
+        result = await walk_journals(
+            client, max_days=days, max_calls=max_calls,
+            start_date=_days_ago_local(days), end_date=_today_local(),
+        )
+    # walk_journals returns flat entries; the shim annotates bucket_date.
     entries = _flatten_buckets({"items": result["items"]})
     meta = {"calls_used": result["calls_used"], "days_scanned": days, "capped": result["capped"]}
     return entries, meta
