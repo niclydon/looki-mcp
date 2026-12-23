@@ -48,6 +48,7 @@ SUITES=(
   test_journals_sort_order.py
   test_memory_overview.py
   test_moment_files_pagination.py
+  test_moments_range.py
   test_places_of_my_life.py
   test_realtime_describe.py
   test_scan.py

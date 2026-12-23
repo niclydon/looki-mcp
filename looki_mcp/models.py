@@ -293,9 +293,14 @@ class CalendarDayModel(BaseModel):
 
 
 # /moments/calendar returns: list[CalendarDayModel]
-# /moments?on_date=...   returns: list[MomentModel]
+# /moments has TWO live modes (both verified live 2026-12-22, OB-71680):
+#   ?on_date=...                      returns: list[MomentModel]  (legacy bare list)
+#   ?start_date&end_date&limit&cursor&sort
+#                                     returns: MomentsRangeResponse (paginated)
 # /moments/{id}/files    returns: {"items": list[MomentFileModel], next_cursor, has_more}
-# /moments/search        returns: {"items": list[MomentModel], has_more}  (page-based)
+# /moments/search        returns: {"items": list[MomentModel], has_more, next_cursor}
+#                        (accepts page/page_size AND limit/cursor; cursor page 2
+#                        matches page=2 ids, verified live 2026-12-22)
 # /moments/{id} requires a UUID path segment; non-UUID values such as "audio",
 # "transcripts", or "latest" return HTTP 422, envelope code 100. These are not
 # separate endpoints (control-verified 2026-11-09).
@@ -303,6 +308,21 @@ class CalendarDayModel(BaseModel):
 # HTTP 400 with envelope code 105 (deprecated endpoint); the upstream detail
 # points to GET /journals instead. ForYouItemModel / HighlightsResponse below
 # are kept only as a historical record of the retired payload shape.
+
+
+class MomentsRangeResponse(BaseModel):
+    """Returned by GET /moments in the documented RANGE mode
+    (start_date / end_date / limit / cursor / sort), verified live
+    2026-12-22 including a cursor round-trip (OB-71680).
+
+    This is distinct from the legacy on_date mode of the same path, which
+    still returns a bare list[MomentModel]. `next_cursor` is opaque: pass
+    it back as the `cursor` query param while `has_more` is true.
+    `sort` is asc | desc (lowercase)."""
+
+    items: list[MomentModel]
+    has_more: bool | None = None
+    next_cursor: str | None = None
 
 
 class PaginatedItems(BaseModel):
@@ -328,7 +348,12 @@ class MomentFilesResponse(BaseModel):
 class SearchMomentsResponse(BaseModel):
     items: list[MomentModel]
     has_more: bool | None = None
+    next_cursor: str | None = None
     # Live 2026-07: page/page_size query params; response may omit next_cursor_id.
+    # Live 2026-12-22 (OB-71680): the endpoint also accepts limit/cursor and
+    # returns `next_cursor`; a cursor page matches the equivalent page-number
+    # page's ids. search_moments sends `cursor` when provided (it wins over
+    # `page`) and keeps page/page_size otherwise.
 
 
 class ForYouItemModel(BaseModel):

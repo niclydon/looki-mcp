@@ -12,7 +12,7 @@ memories, moments, photos, AI-generated highlights, and written journal entries.
 ## What It Does
 
 Looki L1 is a wearable camera that passively captures your daily life. This MCP server
-exposes your Looki data through 33 tools that AI assistants can use to answer questions like:
+exposes your Looki data through 34 tools that AI assistants can use to answer questions like:
 
 - "What did I do last Thursday?"
 - "Find the moment where I was at the coffee shop"
@@ -294,7 +294,7 @@ Expected startup output:
 ```
 looki-mcp: Verifying Looki base URL...
 looki-mcp: Base URL verified OK.
-[looki-mcp] Server running on http://0.0.0.0:3456/mcp (33 tools)
+[looki-mcp] Server running on http://0.0.0.0:3456/mcp (34 tools)
 ```
 
 The server validates your credentials before accepting connections — if anything is
@@ -454,9 +454,10 @@ LOOKI_MCP_BASE_URL=https://looki-mcp.yourdomain.com
 | `places_of_my_life` | Places ranked by visits and time spent, from moment cover locations | `days`, `top_n` |
 | `get_moments_calendar` | Calendar view of active days | `start_date`, `end_date` |
 | `get_moments_by_date` | All moments on a specific date | `date` |
+| `get_moments_in_range` | Moments across a date range as one paginated feed (cursor via `next_cursor`) | `start_date`, `end_date`, `limit`, `cursor`, `sort` |
 | `get_moment_details` | Full details for one moment | `moment_id` |
 | `get_moment_files` | Photos/videos from a moment | `moment_id`, `highlight`, `limit` |
-| `search_moments` | Natural language memory search | `query`, `start_date`, `end_date` |
+| `search_moments` | Natural language memory search (page-based, or cursor via `next_cursor`; cursor wins over `page`) | `query`, `start_date`, `end_date`, `page`, `page_size`, `cursor` |
 | `get_highlights` | AI-generated highlights (daily vlogs, comic pages, photo logs), derived from journals; scans up to 93 days per call | `limit`, `cursor_id`, `recorded_from`, `recorded_to` |
 | `get_realtime_event` | Current real-time detection (beta) | — |
 | `describe_realtime_event` | Latest realtime + optional Forge VLM one-sentence visual description (if snapshot + Forge configured) | — |

@@ -31,7 +31,7 @@ from looki_mcp.tools.video import register_video_tools
 
 # Fallback tool count (asserted by scripts/smoke_test.py); /health reports the
 # live registered count and only falls back to this if listing fails.
-TOOL_COUNT = 33
+TOOL_COUNT = 34
 
 # Single source of truth for the version is pyproject.toml. The service runs
 # from a source checkout (scripts/deploy.sh) or a container that copies
