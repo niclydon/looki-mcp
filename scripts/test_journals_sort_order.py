@@ -33,23 +33,24 @@ def test_invalid_rejected():
     assert normalize_sort_order("ascending") is None
 
 
-def test_default_desc_omitted_from_params_logic():
-    """When wire is desc, get_journals omits sort_order (API default)."""
+def test_flat_params_carry_sort_lowercase():
+    """OB-71679: the flat-mode wire param is `sort`, always sent lowercase."""
+    from looki_mcp.tools.journals import _flat_params
+
     wire = normalize_sort_order("DESC")
     assert wire == "desc"
-    params: dict[str, str | int] = {"max_days": 7}
-    if wire != "desc":
-        params["sort_order"] = wire
-    assert "sort_order" not in params
+    params = _flat_params(sort=wire)
+    assert params["sort"] == "desc"
+    assert "sort_order" not in params and "max_days" not in params
 
 
 def test_asc_is_sent_lowercase():
+    from looki_mcp.tools.journals import _flat_params
+
     wire = normalize_sort_order("ASC")
     assert wire == "asc"
-    params: dict[str, str | int] = {"max_days": 7}
-    if wire != "desc":
-        params["sort_order"] = wire
-    assert params["sort_order"] == "asc"
+    params = _flat_params(sort=wire)
+    assert params["sort"] == "asc"
 
 
 def main():
@@ -57,7 +58,7 @@ def main():
     test_uppercase_aliases()
     test_mixed_and_whitespace()
     test_invalid_rejected()
-    test_default_desc_omitted_from_params_logic()
+    test_flat_params_carry_sort_lowercase()
     test_asc_is_sent_lowercase()
     print("\033[32mPASS\033[0m journals_sort_order")
 

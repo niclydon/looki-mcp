@@ -3,6 +3,29 @@
 Chronological per-phase log. Each entry points at the long-form story in
 `docs/narrative/`.
 
+## 2026-12-22 — Journal tools migrate to the documented flat mode of GET /journals (OB-71679)
+
+Every journal consumer (get_journals, get_journals_by_date,
+get_todays_journal, get_recent_journals, search_journals,
+backfill_journals, capture/backfill media sweeps, get_highlights, and
+the insight walk_journals used by commitment_harvester and
+the_unwritten) read the feed through the undocumented legacy bucket
+mode (max_days / cursor_date / sort_order -> day buckets +
+next_cursor_id). They now use the documented flat mode
+(start_date / end_date / limit / cursor / sort -> flat entries +
+opaque next_cursor, verified live Dec 22, 2026). Public tool
+arguments and output shapes are preserved: day-grouping is regrouped
+client-side without splitting a day, and the date cursors
+(next_cursor_id / next_cursor_date / highlights cursor_id) are
+derived from the flat pages as the first not-yet-returned date.
+_journals_for_date queries its exact date instead of scanning 186
+feed days. models.py documents both modes with the flat mode
+canonical. Covered by the migrated fixtures in test_journals_by_date,
+test_journals_helpers, test_journals_sort_order, test_highlights,
+test_scan, test_commitment_harvester, and test_the_unwritten.
+
+Full story: docs/narrative/2026-12-22-journals-flat-mode.md
+
 ## 2026-12-22 — Realtime tools migrate to GET /events/latest (OB-71678)
 
 The deprecated `GET /realtime/latest-event` (still 200 on 2026-12-22,

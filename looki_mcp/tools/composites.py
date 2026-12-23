@@ -21,7 +21,6 @@ from looki_mcp.client import format_error, get_client, governed_get, unwrap
 from looki_mcp.tools.convenience import _today_local
 from looki_mcp.tools.health import _fetch_health_reports
 from looki_mcp.tools.journals import (
-    _flatten_buckets,
     _journals_for_date,
     _shape_entry,
     normalize_date,
@@ -57,8 +56,8 @@ def register_composite_tools(mcp: FastMCP) -> None:
         - daily_summary: the day's life summary (summaries, type=daily).
         - health_report: the day's health report items (health-reports).
         - journals: the day's journal entries in summary mode, as in
-          get_journals_by_date (bounded feed scan: at most 6 pages / 186
-          feed days; `scan_capped` flags a date beyond the scan window).
+          get_journals_by_date (flat-mode date query: at most 6 pages
+          within the date; `scan_capped` flags a truncated result).
 
         A section that fails upstream carries its own `error` instead of
         failing the whole call. Section content is in full.
@@ -86,8 +85,7 @@ def register_composite_tools(mcp: FastMCP) -> None:
                 return payload["items"]
 
             async def journals_section() -> Any:
-                buckets, _pages, capped = await _journals_for_date(client, date)
-                entries = _flatten_buckets(buckets)
+                entries, _pages, capped = await _journals_for_date(client, date)
                 return {
                     "entry_count": len(entries),
                     "entries": [_shape_entry(e, "summary") for e in entries],

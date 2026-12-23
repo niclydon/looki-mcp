@@ -27,7 +27,7 @@ from looki_mcp.insight import llm
 from looki_mcp.insight.envelope import render
 from looki_mcp.insight.scan import iter_dates, walk_journals
 from looki_mcp.tools.convenience import _days_ago_local, _today_local
-from looki_mcp.tools.journals import _flatten_buckets
+from looki_mcp.tools.journals import _flatten_buckets  # flat-entry passthrough shim
 
 _COVERING_TYPES = ("DIARY", "AUDIO_SUMMARY", "MANUAL_AUDIO_SUMMARY", "STORYBOARD")
 
@@ -119,10 +119,12 @@ async def _gather_unwritten(days: int) -> tuple[list[dict], list[dict], dict]:
         # +1 day of slack so a journal dated the morning after still pages in.
         journal_days = len(dates) + 1
         result = await walk_journals(
-            client, cursor_date=None, max_days=journal_days,
-            max_calls=math.ceil(journal_days / 31) + 1,
+            client, max_days=journal_days,
+            start_date=start, end_date=end,
+            max_calls=math.ceil(journal_days / 10) + 2,
         )
         calls += result["calls_used"]
+    # walk_journals returns flat entries; the shim annotates bucket_date.
     journal_entries = _flatten_buckets({"items": result["items"]})
     meta = {"calls_used": calls, "days_scanned": len(dates), "capped": result["capped"]}
     return moment_days, journal_entries, meta

@@ -17,8 +17,8 @@ from typing import Any
 
 from fastmcp import FastMCP
 
-from looki_mcp.client import format_error, get_client, governed_get, unwrap
-from looki_mcp.tools.journals import _flatten_buckets, _shape_media
+from looki_mcp.client import format_error, get_client
+from looki_mcp.tools.journals import _fetch_flat_page, _flat_params, _flatten_buckets, _shape_media
 
 # Journal types that count as highlights. This type-to-highlights mapping is
 # inferred from the observed October 2026 journal vocabulary (a 14-day,
@@ -29,13 +29,12 @@ from looki_mcp.tools.journals import _flatten_buckets, _shape_media
 # the upstream vocabulary moves again.
 HIGHLIGHT_TYPES = frozenset({"DAILY_VLOG", "COMIC_PAGE", "PLOG"})
 
-# Bounded scan window: the journals feed is paged by a date cursor at up to
-# 31 days per request, so a highlights lookup never scans more than
-# MAX_SCAN_PAGES pages or MAX_SCAN_DAYS distinct days, whichever comes
-# first. Stated in the tool description so callers know the horizon.
+# Bounded scan window: the journals feed is paged in flat mode (100
+# entries per request, opaque cursor), so a highlights lookup never scans
+# more than MAX_SCAN_PAGES pages or MAX_SCAN_DAYS distinct days, whichever
+# comes first. Stated in the tool description so callers know the horizon.
 MAX_SCAN_PAGES = 6
 MAX_SCAN_DAYS = 93
-_PAGE_DAYS = 31
 
 
 
@@ -180,17 +179,17 @@ def register_highlights_tools(mcp: FastMCP) -> None:
 
         Highlights are derived from journals since the for_you retirement:
         Looki retired the dedicated highlights endpoint in October 2026, so
-        this tool scans the journals feed (GET /journals) and filters
-        client-side to the highlight journal types DAILY_VLOG, COMIC_PAGE,
-        and PLOG, newest first. The scan is bounded: at most 6 journal pages
-        and at most 93 days of journals are scanned per call, so a very old
-        highlight may fall outside the window; page deeper with cursor_id.
+        this tool scans the journals feed (GET /journals, documented flat
+        mode) and filters client-side to the highlight journal types
+        DAILY_VLOG, COMIC_PAGE, and PLOG, newest first. The scan is
+        bounded: at most 6 journal pages and at most 93 days of journals
+        are scanned per call, so a very old highlight may fall outside the
+        window; page deeper with cursor_id.
 
         Args:
             limit: Number of highlights to return. Between 1 and 100, default 20.
-            cursor_id: Pagination cursor from a previous response's
-                next_cursor_id (a journal date cursor). Omit for the most
-                recent highlights.
+            cursor_id: Resume date (YYYY-MM-DD) from a previous response's
+                next_cursor_id. Omit for the most recent highlights.
             recorded_from: Filter to highlights recorded on or after this date (YYYY-MM-DD).
             recorded_to: Filter to highlights recorded on or before this date (YYYY-MM-DD).
             created_from: Filter to highlights created on or after this date (YYYY-MM-DD).
@@ -209,19 +208,20 @@ def register_highlights_tools(mcp: FastMCP) -> None:
         try:
             all_entries: list[dict] = []
             seen_dates: set[str] = set()
-            cursor = cursor_id
+            cursor: str | None = None
             pages = 0
             upstream_has_more: bool | None = None
             reached_end = False
             async with get_client() as client:
                 while pages < MAX_SCAN_PAGES and len(seen_dates) < MAX_SCAN_DAYS:
-                    remaining = MAX_SCAN_DAYS - len(seen_dates)
-                    params: dict[str, str | int] = {"max_days": min(_PAGE_DAYS, remaining)}
-                    if cursor is not None:
-                        params["cursor_date"] = cursor
-                    # Sequential via governed_get to respect the 60 req/min governor.
-                    response = await governed_get(client, "/journals", params=params)
-                    data = unwrap(response)
+                    # Flat mode: the public cursor_id is a resume DATE
+                    # (end_date for newest-first); the opaque upstream
+                    # cursor stays internal to this call.
+                    data = await _fetch_flat_page(
+                        client,
+                        _flat_params(end_date=cursor_id, cursor=cursor),
+                        governed=True,
+                    )
                     pages += 1
                     page_entries = _flatten_buckets(data)
                     for entry in page_entries:
@@ -229,11 +229,12 @@ def register_highlights_tools(mcp: FastMCP) -> None:
                         if day:
                             seen_dates.add(day)
                     all_entries.extend(page_entries)
-                    cursor = data.get("next_cursor_id") if isinstance(data, dict) else None
                     upstream_has_more = data.get("has_more") if isinstance(data, dict) else None
-                    if not upstream_has_more or not cursor:
+                    next_cursor = data.get("next_cursor") if isinstance(data, dict) else None
+                    if not upstream_has_more or not next_cursor:
                         reached_end = True
                         break
+                    cursor = next_cursor
                     # Enough raw entries to fill the limit: stop early, but
                     # only a tentative count -- the window filters below can
                     # still drop entries, so require a comfortable margin.
@@ -255,13 +256,24 @@ def register_highlights_tools(mcp: FastMCP) -> None:
                 created_from=created_from,
                 created_to=created_to,
             )
-            has_more = len(filtered) > limit or (not reached_end and cursor is not None)
+            has_more = len(filtered) > limit or not reached_end
             items = [_shape_highlight(e) for e in filtered[:limit]]
+            # Resume date re-expressed over flat pages: the last scanned
+            # entry's date (a resume re-reads that day; filter_highlights
+            # dedupes by id within the resumed call's own scan is not
+            # possible across calls, so callers may see that day's
+            # highlights again -- the same inclusive-date semantics the
+            # legacy date cursor had at page boundaries).
+            resume_date = None
+            if has_more and all_entries:
+                resume_date = _date_part(all_entries[-1].get("date")) or _date_part(
+                    all_entries[-1].get("bucket_date")
+                )
             out = {
                 "source": "journals",
                 "item_count": len(items),
                 "items": items,
-                "next_cursor_id": cursor if has_more else None,
+                "next_cursor_id": resume_date,
                 "has_more": bool(has_more),
                 "scanned_entries": len(all_entries),
                 "scanned_days": len(seen_dates),
