@@ -3,6 +3,23 @@
 Chronological per-phase log. Each entry points at the long-form story in
 `docs/narrative/`.
 
+## 2026-12-22 — get_chat_history sends start_time and caps limit at 100 (OB-71677)
+
+Upstream renamed the chat-history filter from `since` to `start_time`:
+sending `since` was silently ignored (a 2026-12-21 filter returned
+messages back to 2026-11-21), while `start_time` returned only the 5
+messages on/after that date in the Dec 22, 2026 live probe. The tool's
+public argument stays `since` for backward compatibility and is now sent
+upstream as `start_time`, documented in the tool docstring and in
+`ChatHistoryResponse`. Upstream also caps `limit` at 100 (101 and 200
+returned HTTP 422, envelope code 100), so `_MAX_LIMIT` drops from 200 to
+100 and limit 101 now fails with the tool's own validation error instead
+of an upstream 422. Cursor passthrough and the response shape are
+unchanged. Covered by `scripts/test_chat_history.py` (wire param name,
+no `since` on the wire, limit 100 accepted, 101 rejected locally).
+
+Full story: docs/narrative/2026-12-22-chat-history-start-time.md
+
 ## 2026-11-16 — commitment_harvester reads current journal headings (OB-70149)
 
 `commitment_harvester` now finds the follow-up sections Looki writes
