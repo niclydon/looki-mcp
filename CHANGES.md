@@ -3,6 +3,28 @@
 Chronological per-phase log. Each entry points at the long-form story in
 `docs/narrative/`.
 
+## 2026-12-22 — Models and parity findings refresh for Dec 2026 drift (OB-71681)
+
+Documentation-only refresh (no runtime files changed): models.py gains
+a 2026-12-22 verification layer naming the new journal type
+MOMENT_TEXT (the observed flat-100 type set is 9 types, recorded as
+JOURNAL_TYPES_OBSERVED_FLAT_2026_12_22, with the downstream measured
+MOMENT_TEXT shape from RP-119), the flat journal key set (content,
+created_at, date, description, id, media_items, recorded_at, title,
+type, tz; no start_date/bucket fields), the summaries moment-enum
+docs-vs-live discrepancy (platform docs list only daily/weekly/chat;
+live accepts moment as a fourth value), and the health-reports cap
+wording (docs: end_date capped at 29 days after start_date; live:
+silent truncation to the first 30 inclusive days), plus the upstream
+generation-lag note (latest report 2026-12-15 on 2026-12-22).
+official_parity_api_findings.md gains a Dec 2026 section recording
+the dual-mode journals/moments surface, /events/latest, chat
+start_time, the new doc/skill sha256 prefixes (api-reference
+c4e2d875d39c8838, cli 48e8955f9cb54e8c, skill 4e7add06a36b8b8a), and
+upstream versions CLI 0.7.0, plugin 1.0.6, skills 1.1.0.
+
+Full story: docs/narrative/2026-12-22-models-findings-refresh.md
+
 ## 2026-12-22 — Moments range mode and search cursor paging (OB-71680)
 
 GET /moments has a documented paginated range mode

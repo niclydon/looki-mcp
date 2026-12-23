@@ -33,6 +33,20 @@ hosted MCP's tool list is unpublished; its auth is OAuth
 (authorization_code + refresh_token, PKCE S256, dynamic client
 registration, scope `read` only).
 
+Third pass (2026-12-22, Dec 2026 parity, RP-118): the journal,
+summaries, and health-report shapes below carry a 2026-12-22
+verification layer on top of the 2026-11-09 record (kept, not
+rewritten): a new journal type MOMENT_TEXT, the documented flat
+journal shape, the summaries `moment` enum discrepancy, and the
+health-reports cap wording (see the per-model notes and the Dec 2026
+section of official_parity_api_findings.md). The same pass found the
+official stack had moved: platform api-reference HTML sha256 prefix
+c4e2d875d39c8838, cli 48e8955f9cb54e8c, looki-personal-memory skill
+4e7add06a36b8b8a (was 76718777b5d9); CLI 0.7.0 (2026-12-09) with
+config * and auth refresh commands; plugin 1.0.6 / skills 1.1.0
+(2026-12-11). Shapes not named in the 2026-12-22 notes remain as
+verified on 2026-11-09.
+
 The Looki API wraps every response in `{code, detail, data}`; our `unwrap()`
 helper strips that envelope, so the models below describe the *unwrapped* `data`
 field, not the raw HTTP body.
@@ -115,6 +129,14 @@ class SummariesResponse(BaseModel):
     Spans longer than 7 days are rejected for the daily-type records
     (HTTP 400, code 100, verified live 2026-11-09); get_summaries pages
     longer ranges as adjacent non-overlapping 7-day windows.
+
+    Docs-vs-live discrepancy (verified live 2026-12-22): the platform
+    docs list /summaries `type` as only daily | weekly | chat, but the
+    live 422 enum error for an invalid value (e.g. type=DAILY) lists
+    'daily', 'weekly', 'chat' or 'moment', and type=moment returns
+    items. `moment` is a fourth accepted value live, absent from the
+    platform docs; the enum in this model (daily, weekly, chat,
+    moment) is the live one.
     """
 
     type: str
@@ -154,7 +176,21 @@ class HealthReportsResponse(BaseModel):
     are 404. Wide ranges are silently truncated upstream to the first 30
     days of the range (verified live 2026-11-09: a 2026-09-01..2026-11-08
     request returned only 2026-09-01..2026-09-30), so get_health_reports
-    pages ranges as adjacent non-overlapping 30-day windows."""
+    pages ranges as adjacent non-overlapping 30-day windows.
+
+    Platform-docs wording (2026-12-22): the docs say `end_date` is
+    'capped at 29 days after start_date'. Live behaviour matches that
+    cap in effect but is silent truncation, not an error: a 40-day
+    request still returned only the first 30 inclusive days
+    (2026-11-12..2026-12-11, i.e. start_date through start_date + 29
+    days), envelope code 0, no error. Record both wordings: docs say
+    capped at 29 days after start; live silently truncates to the
+    first 30 inclusive days.
+
+    Operational note (2026-12-22, not a defect): the latest health
+    report date observed was 2026-12-15 on 2026-12-22, an upstream
+    generation lag.
+    """
 
     items: list[HealthReportItemModel]
 
@@ -456,6 +492,26 @@ class JournalMediaItem(BaseModel):
     thumbnail: JournalMediaFile | None = None
 
 
+# Journal types observed in the flat-mode 100-entry sample verified
+# live 2026-12-22 (OB-71681). This is the upstream flat-mode vocabulary
+# for that sample, not an enforcement list: tools pass `type` through
+# unmodified, and earlier / downstream vocabularies are wider (see
+# JournalEntryModel). scripts/api_contract_probe.py carries its own
+# KNOWN_JOURNAL_TYPES copy; registering MOMENT_TEXT there is OB-71682,
+# not this OB.
+JOURNAL_TYPES_OBSERVED_FLAT_2026_12_22: tuple[str, ...] = (
+    "AUDIO_SUMMARY",
+    "COMIC_PAGE",
+    "DAILY_HEALTH_REPORT",
+    "DAILY_VLOG",
+    "DIARY",
+    "MANUAL_AUDIO_SUMMARY",
+    "MOMENT_TEXT",
+    "PLOG",
+    "YESTERDAY_RECAP",
+)
+
+
 class JournalEntryModel(BaseModel):
     """A single journal entry. Returned flat in the documented GET /journals
     mode, embedded in JournalDayBucketModel.journals in the legacy bucket
@@ -466,6 +522,27 @@ class JournalEntryModel(BaseModel):
     media_items, tz — no `start_date` and no bucket fields, so multi-day
     range information the bucket mode surfaced via the bucket's
     start_date is not present per-entry in flat mode.
+
+    Flat-mode key set (2026-12-22, sorted, same set stated in the
+    RP-118 brief): content, created_at, date, description, id,
+    media_items, recorded_at, title, type, tz. No start_date field
+    and no bucket fields appear on flat entries.
+
+    Types added 2026-12-22 (OB-71681): MOMENT_TEXT, first recorded in
+    the legacy bucket scan of 2026-12-21/22 and in the flat-mode type
+    set. The observed flat-100 type set is exactly the 9 types in
+    JOURNAL_TYPES_OBSERVED_FLAT_2026_12_22: AUDIO_SUMMARY, COMIC_PAGE,
+    DAILY_HEALTH_REPORT, DAILY_VLOG, DIARY, MANUAL_AUDIO_SUMMARY,
+    MOMENT_TEXT, PLOG, YESTERDAY_RECAP.
+
+    MOMENT_TEXT downstream measured shape (Nexus raw and silver,
+    2026-12-22, RP-119 F-6 dedupe note on OB-71681): 121 MOMENT_TEXT
+    entries, 2026-11-19 to 2026-12-21 (~3.7/day); no title, no media,
+    no moment link; description averaging 63 chars; content present
+    on 40% of entries. Downstream raw journal vocabulary is wider
+    than the upstream flat sample: 14 types (the upstream 9 above
+    plus WEEKLY_JOURNAL, STORYBOARD, DIETARY, DAILY_ROUTINE,
+    SYSTEM_POST, all recorded in the earlier observations below).
 
     Types observed 2026-07: DIARY, YESTERDAY_RECAP, DIETARY, AUDIO_SUMMARY,
     COMIC_PAGE, WEEKLY_JOURNAL, SYSTEM_POST.
@@ -488,7 +565,7 @@ class JournalEntryModel(BaseModel):
     content: str | None = None  # see docstring: omitted entirely on media types
     media_items: list[JournalMediaItem] = []
     date: str  # YYYY-MM-DD
-    start_date: str | None = None  # range start for multi-day types
+    start_date: str | None = None  # legacy/bucket only: range start for multi-day types; absent on flat-mode entries (2026-12-22)
     tz: str  # UTC offset, e.g. "-04:00"
     recorded_at: str
     created_at: str
