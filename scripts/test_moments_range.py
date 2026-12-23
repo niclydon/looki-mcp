@@ -147,7 +147,7 @@ def main() -> int:
             "/moments/search",
             {
                 "query": "coffee",
-                "page_size": 1,
+                "limit": 1,
                 "cursor": "sc-2",
                 "start_date": "2026-12-01",
                 "end_date": "2026-12-22",
@@ -155,6 +155,7 @@ def main() -> int:
         )
     ], client.requests
     assert "page" not in client.requests[0][1]
+    assert "page_size" not in client.requests[0][1]
     assert result["next_cursor"] == "nc-1"
     print("PASS search_moments cursor wins over page, next_cursor surfaces")
     return 0

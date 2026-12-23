@@ -17,7 +17,10 @@ normalization. search_moments gains an optional cursor argument:
 GET /moments/search also returns next_cursor now (cursor page 2
 matches page=2 ids, verified live), and when cursor is provided it
 is sent upstream and wins over page, with page/page_size unchanged
-otherwise. models.py documents both live /moments modes
+otherwise. The two upstream styles are mutually exclusive (a first
+deploy sent page_size alongside cursor and upstream returned HTTP
+400 "page/page_size cannot be combined with limit/cursor"), so
+cursor mode sends the page_size value as `limit`. models.py documents both live /moments modes
 (MomentsRangeResponse) and the search next_cursor. Tool count
 33 -> 34; covered by the new scripts/test_moments_range.py.
 

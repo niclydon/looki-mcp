@@ -352,8 +352,11 @@ class SearchMomentsResponse(BaseModel):
     # Live 2026-07: page/page_size query params; response may omit next_cursor_id.
     # Live 2026-12-22 (OB-71680): the endpoint also accepts limit/cursor and
     # returns `next_cursor`; a cursor page matches the equivalent page-number
-    # page's ids. search_moments sends `cursor` when provided (it wins over
-    # `page`) and keeps page/page_size otherwise.
+    # page's ids. The two styles are mutually exclusive upstream: sending
+    # page/page_size together with cursor returns HTTP 400 ("page/page_size
+    # cannot be combined with limit/cursor", live-verified during the
+    # OB-71680 smoke). search_moments sends `cursor` + `limit` (its
+    # page_size value) when a cursor is provided, page/page_size otherwise.
 
 
 class ForYouItemModel(BaseModel):

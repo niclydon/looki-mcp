@@ -168,21 +168,26 @@ def register_moments_tools(mcp: FastMCP) -> None:
             cursor: Pagination cursor from a previous response's `next_cursor`
                 field. When provided it wins over `page`: the cursor page it
                 names is returned (verified live 2026-12-22 to match the
-                equivalent page-number result). Omit for the first page.
+                equivalent page-number result). Upstream rejects page/page_size
+                combined with cursor, so in cursor mode `page_size` is sent
+                under its cursor-style name `limit`. Omit for the first page.
         """
         if not query or len(query) > 100:
             return "Error: query must be between 1 and 100 characters."
         if not (1 <= page_size <= 100):
             return "Error: page_size must be between 1 and 100."
         try:
-            params: dict[str, str | int] = {
-                "query": query,
-                "page_size": page_size,
-            }
+            params: dict[str, str | int] = {"query": query}
             if cursor is not None:
+                # Upstream: "page/page_size cannot be combined with
+                # limit/cursor" (live 400, 2026-12-22). Cursor mode uses
+                # the limit/cursor parameter style; page_size remains the
+                # tool's size knob and is sent as `limit`.
+                params["limit"] = page_size
                 params["cursor"] = cursor
             else:
                 params["page"] = page
+                params["page_size"] = page_size
             if start_date is not None:
                 params["start_date"] = start_date
             if end_date is not None:
