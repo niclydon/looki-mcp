@@ -3,6 +3,23 @@
 Chronological per-phase log. Each entry points at the long-form story in
 `docs/narrative/`.
 
+## 2026-12-22 — Range timeline composite over moments, journals and daily summaries (OB-71683)
+
+New composite get_range_timeline(start_date, end_date, mode) closes
+RP-118: one call returns, per day over a range capped at 14 days, the
+daily summary (type=daily, in full), the day's moments (range mode,
+paginated once for the whole range) and the day's journal entries
+(flat mode, paginated once), grouped client-side into labeled sections
+in the insight envelope. The envelope meta reports the governed
+calls_used count and capped="budget" when a source's 6-page budget
+runs out; exhausted sources are labelled partial per section, never
+silently truncated, and a failing source carries its own error per
+day instead of failing the call. mode='index' (default) returns
+id/title/time spines for moments and journals; 'summary' returns the
+full shaped records. Tool count 34 -> 35.
+
+Full story: docs/narrative/2026-12-22-range-timeline.md
+
 ## 2026-12-22 — Contract probe re-baselined for the Dec 2026 surface (OB-71682)
 
 scripts/api_contract_probe.py catches up with RP-118: the skill

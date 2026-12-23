@@ -22,7 +22,9 @@ def test_count_and_new_tools():
     assert "get_memory_overview" in names
     # OB-71680: the paginated range mode of GET /moments is its own tool.
     assert "get_moments_in_range" in names
-    assert TOOL_COUNT == 34
+    # OB-71683: the range composite is its own tool.
+    assert "get_range_timeline" in names
+    assert TOOL_COUNT == 35
 
 
 def main():
