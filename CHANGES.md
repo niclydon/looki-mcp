@@ -3,6 +3,60 @@
 Chronological per-phase log. Each entry points at the long-form story in
 `docs/narrative/`.
 
+## 2026-12-22 — API parity pass RP-118: discovery to ship (OB-71677..OB-71683)
+
+Umbrella entry for the full Dec 2026 parity arc; the seven per-item
+entries below this one carry each item's diff, and the long-form
+record is docs/narrative/2026-12-22-api-parity.md.
+
+Trigger: on 2026-12-22 the operator asked for a fresh look at the
+Looki API to see what could update the MCP. Discovery (track RP-118,
+looki-mcp-api-parity-2026-12) probed ~110 live requests from Furnace
+and read the redesigned platform documentation (api-reference sha256
+prefix c4e2d875d39c8838, CLI 48e8955f9cb54e8c, skill
+4e7add06a36b8b8a; upstream CLI 0.7.0 2026-12-09, plugin 1.0.6 /
+skills 1.1.0 2026-12-11). Six findings: (1) GET /chat/history renamed
+its filter since -> start_time, with since silently ignored (a
+filtered call returned items back to 2026-11-21) and limit >100
+hard-422ing while the tool allowed 200; (2) /realtime/latest-event
+deprecated, its own suggested replacement /agents/events/latest
+404ing on every probed base, canonical replacement GET
+/events/latest per platform docs and CLI; (3) documented dual modes
+on /moments (range mode) and /journals (flat mode), both
+cursor-verified live, with every journal tool resting on the
+undocumented legacy bucket mode; (4) new journal type MOMENT_TEXT
+(9 live types; downstream measured 121 entries 2026-11-19..
+2026-12-21, ~3.7/day, no title/media/moment link); (5) docs-vs-live
+discrepancies recorded with both sides kept (summaries type=moment
+live but undocumented; health-reports silently truncating to the
+first 30 inclusive days against the documented 29-days-after-start
+cap; latest health report 2026-12-15 on 2026-12-22 is upstream
+generation lag, not a defect); (6) hosted MCP still an OAuth wall
+(401, read scope only) and no OpenAPI JSON anywhere; rejected
+candidates are listed by name in official_parity_api_findings.md.
+
+Ship: seven items, all closed verified in one evening run (runner
+muse:projectworker:20261223-0305-daeb). OB-71677 PR #49 a6f28bb
+(chat start_time, limit 100); OB-71678 PR #50 f48c496
+(/events/latest); OB-71679 PR #51 0f4d0d6 (journals flat mode, 16
+files); OB-71680 PR #52 d083ff8 plus fix PR #53 50b5884
+(get_moments_in_range and search cursor; the live smoke caught that
+page/page_size cannot combine with limit/cursor upstream, fixed in
+the same run); OB-71681 PR #54 65b41ef (models/findings refresh);
+OB-71682 PR #55 97d5718 (probe re-baseline, 38 live requests, 0
+failures, mutation checks catch bogus paths); OB-71683 PR #56
+46af1cf (get_range_timeline composite).
+
+End state: version 1.2.0, tools 33 -> 35 (get_moments_in_range,
+get_range_timeline), deployed git_commit
+46af1cf138d8e1fe40891c8d1979183f055acba9, offline gate 29/29
+suites. Still open, named in the narrative: the event-present shape
+of /events/latest is unverified (no event in any probe window), and
+MOMENT_TEXT downstream semantics sit in RP-119 as a separate
+decision.
+
+Full story: docs/narrative/2026-12-22-api-parity.md
+
 ## 2026-12-22 — Range timeline composite over moments, journals and daily summaries (OB-71683)
 
 New composite get_range_timeline(start_date, end_date, mode) closes
