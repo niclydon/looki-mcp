@@ -172,8 +172,10 @@ class ChatHistoryResponse(BaseModel):
     """Returned by GET /chat/history (live, 2026-11-09, official-parity
     pass). Cursor pagination: pass `next_cursor` back as the `cursor`
     query param while `has_more` is true; the cursor is opaque. Accepts
-    `limit` and `since` (ISO 8601 with offset). The singular/plural
-    variants /chat, /chats, /chat/messages, /chat/summaries are all 404.
+    `limit` (1-100), `start_time` (ISO 8601 with offset; the tool's
+    public `since` argument is sent upstream under this name) and
+    `cursor`. The singular/plural variants /chat, /chats, /chat/messages,
+    /chat/summaries are all 404.
     Chat summaries are a separate record (see SummariesResponse,
     type=chat)."""
 
@@ -482,7 +484,7 @@ class JournalsFeedResponse(BaseModel):
 # /memory/overview     returns: MemoryOverviewResponse
 # /summaries           returns: SummariesResponse  (params: start_date, end_date, type=daily|weekly|chat|moment)
 # /health-reports      returns: HealthReportsResponse  (params: start_date, end_date)
-# /chat/history        returns: ChatHistoryResponse  (params: limit, since, cursor)
+# /chat/history        returns: ChatHistoryResponse  (params: limit (1-100), start_time, cursor)
 # FALSE ROUTES: /moments/dates and /journals/dates are not endpoints — they
 # return HTTP 422 via path-param capture on the /{id} detail routes.
 # /memory, /overview, /summary, /health, /health/reports, /chat, /chats,

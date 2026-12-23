@@ -93,14 +93,32 @@ def main() -> int:
         return await tools["get_chat_history"](5, since="2026-11-01T00:00:00-05:00")
 
     json.loads(_run_tool(handler, with_since))
-    assert calls[-1].get("since") == "2026-11-01T00:00:00-05:00"
+    # Public arg stays `since` for back-compat; wire param is `start_time`
+    # (upstream renamed it; `since` is silently ignored upstream, OB-71677).
+    assert calls[-1].get("start_time") == "2026-11-01T00:00:00-05:00"
+    assert "since" not in calls[-1]
 
     async def bad_limit(tools):
         return await tools["get_chat_history"](0)
 
     assert _run_tool(handler, bad_limit).startswith("Error:")
 
-    print("PASS chat history tool (cursor passthrough, has_more, since, full text, limit validation)")
+    async def over_limit(tools):
+        return await tools["get_chat_history"](101)
+
+    # Upstream caps limit at 100 (422 above it); the tool must reject 101
+    # with its own validation error, never reaching upstream.
+    calls_before = len(calls)
+    assert _run_tool(handler, over_limit).startswith("Error:")
+    assert len(calls) == calls_before
+
+    async def at_limit(tools):
+        return await tools["get_chat_history"](100)
+
+    json.loads(_run_tool(handler, at_limit))
+    assert calls[-1].get("limit") == "100"
+
+    print("PASS chat history tool (cursor passthrough, has_more, start_time wire param, full text, limit validation 1-100)")
     return 0
 
 
