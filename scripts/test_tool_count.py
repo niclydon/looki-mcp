@@ -20,7 +20,9 @@ def test_count_and_new_tools():
         assert t in names, f"missing {t}"
     # Pre-existing memory tool must survive (insight memory registrar is distinct).
     assert "get_memory_overview" in names
-    assert TOOL_COUNT == 33
+    # OB-71680: the paginated range mode of GET /moments is its own tool.
+    assert "get_moments_in_range" in names
+    assert TOOL_COUNT == 34
 
 
 def main():

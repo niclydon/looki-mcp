@@ -1,4 +1,4 @@
-"""Moments tools: calendar, by_date, details, files, search."""
+"""Moments tools: calendar, by_date, range, details, files, search."""
 
 from __future__ import annotations
 
@@ -45,6 +45,49 @@ def register_moments_tools(mcp: FastMCP) -> None:
         try:
             async with get_client() as client:
                 response = await client.get("/moments", params={"on_date": date})
+                return json.dumps(normalize_moment_payload(unwrap(response), summary=True), indent=2)
+        except Exception as exc:
+            return f"Error: {format_error(exc)}"
+
+    @mcp.tool
+    async def get_moments_in_range(
+        start_date: str,
+        end_date: str,
+        limit: int = 20,
+        cursor: str | None = None,
+        sort: str = "desc",
+    ) -> str:
+        """
+        Returns moments across a date range as one paginated feed, using the
+        documented range mode of GET /moments. Prefer this over calling
+        get_moments_by_date once per day when reviewing a multi-day period.
+        The response keeps the upstream page shape: `items` (moment summaries),
+        `has_more`, and `next_cursor` — pass `next_cursor` back as `cursor`
+        to fetch the next page while `has_more` is true.
+
+        Args:
+            start_date: Start date in YYYY-MM-DD format.
+            end_date: End date in YYYY-MM-DD format.
+            limit: Number of moments per page. Between 1 and 100, default 20.
+            cursor: Pagination cursor from a previous response's `next_cursor`
+                field. Omit for the first page.
+            sort: Page order, "desc" (newest first, default) or "asc".
+        """
+        if not (1 <= limit <= 100):
+            return "Error: limit must be between 1 and 100."
+        if sort not in ("asc", "desc"):
+            return "Error: sort must be 'asc' or 'desc'."
+        try:
+            params: dict[str, str | int] = {
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+                "sort": sort,
+            }
+            if cursor is not None:
+                params["cursor"] = cursor
+            async with get_client() as client:
+                response = await client.get("/moments", params=params)
                 return json.dumps(normalize_moment_payload(unwrap(response), summary=True), indent=2)
         except Exception as exc:
             return f"Error: {format_error(exc)}"
@@ -107,6 +150,7 @@ def register_moments_tools(mcp: FastMCP) -> None:
         end_date: str | None = None,
         page: int = 1,
         page_size: int = 10,
+        cursor: str | None = None,
     ) -> str:
         """
         Natural language search across all captured memories. Returns moments ranked by
@@ -119,7 +163,12 @@ def register_moments_tools(mcp: FastMCP) -> None:
             start_date: Restrict search to on or after this date (YYYY-MM-DD). Optional.
             end_date: Restrict search to on or before this date (YYYY-MM-DD). Optional.
             page: Page number for pagination, starting at 1. Default 1.
+                Ignored when `cursor` is provided.
             page_size: Number of results per page. Between 1 and 100, default 10.
+            cursor: Pagination cursor from a previous response's `next_cursor`
+                field. When provided it wins over `page`: the cursor page it
+                names is returned (verified live 2026-12-22 to match the
+                equivalent page-number result). Omit for the first page.
         """
         if not query or len(query) > 100:
             return "Error: query must be between 1 and 100 characters."
@@ -128,9 +177,12 @@ def register_moments_tools(mcp: FastMCP) -> None:
         try:
             params: dict[str, str | int] = {
                 "query": query,
-                "page": page,
                 "page_size": page_size,
             }
+            if cursor is not None:
+                params["cursor"] = cursor
+            else:
+                params["page"] = page
             if start_date is not None:
                 params["start_date"] = start_date
             if end_date is not None:

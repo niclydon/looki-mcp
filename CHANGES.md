@@ -3,6 +3,26 @@
 Chronological per-phase log. Each entry points at the long-form story in
 `docs/narrative/`.
 
+## 2026-12-22 — Moments range mode and search cursor paging (OB-71680)
+
+GET /moments has a documented paginated range mode
+(start_date / end_date / limit / cursor / sort -> {items, has_more,
+next_cursor}, cursor round-trip verified live Dec 22, 2026) that no
+tool exposed: get_moments_by_date uses the legacy on_date bare-list
+mode, so multi-day reads spent one governed call per day. The new
+get_moments_in_range tool wraps the range mode (limit validated
+1-100, sort asc|desc, cursor passed through when provided) and
+returns the upstream page shape through the usual moment
+normalization. search_moments gains an optional cursor argument:
+GET /moments/search also returns next_cursor now (cursor page 2
+matches page=2 ids, verified live), and when cursor is provided it
+is sent upstream and wins over page, with page/page_size unchanged
+otherwise. models.py documents both live /moments modes
+(MomentsRangeResponse) and the search next_cursor. Tool count
+33 -> 34; covered by the new scripts/test_moments_range.py.
+
+Full story: docs/narrative/2026-12-22-moments-range.md
+
 ## 2026-12-22 — Journal tools migrate to the documented flat mode of GET /journals (OB-71679)
 
 Every journal consumer (get_journals, get_journals_by_date,
