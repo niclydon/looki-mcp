@@ -24,10 +24,14 @@ Fix: the range mode is exposed additively; nothing existing changes.
   untouched. get_moments_by_date keeps the legacy on_date bare-list
   mode, which is still live upstream.
 - search_moments gains an optional cursor argument. When provided it
-  is sent as `cursor` and wins over `page` (the page parameter is not
-  sent); page/page_size behavior is otherwise unchanged, and the
-  response's next_cursor now surfaces to callers through the existing
-  payload passthrough.
+  is sent as `cursor` and wins over `page`; page/page_size behavior is
+  otherwise unchanged, and the response's next_cursor now surfaces to
+  callers through the existing payload passthrough. The first live
+  smoke of the merged change caught that the two upstream styles are
+  mutually exclusive: page_size sent alongside cursor returns HTTP 400
+  ("page/page_size cannot be combined with limit/cursor"), so cursor
+  mode sends the tool's page_size value under the cursor-style name
+  `limit` and omits both page parameters.
 - models.py documents both live /moments modes: MomentsRangeResponse
   is the paginated range response, and SearchMomentsResponse gains
   next_cursor with the 2026-12-22 verification note.
