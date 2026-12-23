@@ -3,6 +3,26 @@
 Chronological per-phase log. Each entry points at the long-form story in
 `docs/narrative/`.
 
+## 2026-12-22 — Realtime tools migrate to GET /events/latest (OB-71678)
+
+The deprecated `GET /realtime/latest-event` (still 200 on 2026-12-22,
+but its detail now says deprecated) is replaced by the canonical
+`GET /events/latest` documented in the platform API reference and CLI
+(`looki event latest`), verified live 200 code 0 on 2026-12-22. The
+deprecation message's suggested `GET /agents/events/latest` returns
+404 on every probed base and is not used. Both `get_realtime_event`
+and `describe_realtime_event` now call `/events/latest` with no
+fallback to the old path. The probe window had no event (data null),
+so the event-present shape is unverified: tools still return the raw
+payload unmodified, `_extract_image_url` tolerates the legacy keys
+plus any new nesting via recursive search for the same keys, and
+`describe_realtime_event` still renders its envelope when no event
+exists. Covered by `scripts/test_realtime_describe.py` (wire path for
+both tools, raw passthrough, data-null envelope, legacy and nested
+image extraction).
+
+Full story: docs/narrative/2026-12-22-realtime-events-latest.md
+
 ## 2026-12-22 — get_chat_history sends start_time and caps limit at 100 (OB-71677)
 
 Upstream renamed the chat-history filter from `since` to `start_time`:

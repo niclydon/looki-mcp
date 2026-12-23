@@ -372,9 +372,25 @@ class HighlightsResponse(BaseModel):
 
 
 class RealtimeEventResponse(BaseModel):
-    """Returned by /realtime/latest-event. Beta; requires Proactive Mode.
+    """Returned by GET /events/latest. Beta; requires Proactive Mode.
 
-    Live 2026-07 fields include latest_file (snapshot) and start/end times.
+    Endpoint history (OB-71678): formerly returned by
+    GET /realtime/latest-event. On 2026-12-22 that legacy path still
+    returned HTTP 200 code 0 but its detail said it is deprecated. Its
+    suggested replacement, GET /agents/events/latest, returned 404 on
+    the API-key base, at the open.looki.ai root, and under /api/ (all
+    probed 2026-12-22), so do not use that path. The canonical path per
+    the platform API reference and CLI (`looki event latest`) is
+    GET /events/latest, verified live 200 code 0 on 2026-12-22 with
+    detail 'No recent events found' and data null (no event in the
+    probe window).
+
+    Event-present shape is therefore unverified for the new path: the
+    fields below are the legacy live shape (2026-07, including
+    latest_file snapshot and start/end times) and remain the documented
+    expectation. Tools return the raw unwrapped payload unmodified and
+    _extract_image_url tolerates both these keys and any new nesting,
+    so a shape drift on the new path does not break the tools.
     """
 
     id: str | None = None
