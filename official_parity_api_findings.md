@@ -108,3 +108,108 @@ carries this rule in its header (OB-69900).
 - @looki-ai/cli is not a runtime dependency (interactive device login,
   per-machine config).
 - No /moments/dates- or /journals/dates-style tools (false routes).
+
+
+## Dec 2026 parity pass (RP-118, verified live 2026-12-22)
+
+This section is the Dec 2026 layer (OB-71677..OB-71681). It does not
+rewrite the Nov 2026 record above. Runtime behaviour for the items in
+OB-71677..OB-71680 shipped in those OBs; OB-71681 is documentation
+only (models.py + this record) for the remaining drift.
+
+### Dual-mode surfaces (already documented in models.py by OB-71679 / OB-71680)
+
+- GET /journals has two modes. The documented flat mode
+  (start_date / end_date / limit / cursor / sort -> flat entries +
+  opaque next_cursor, cursor round-trip verified live 2026-12-22) is
+  canonical since OB-71679; the undocumented legacy bucket mode
+  (max_days / cursor_date / sort_order -> day buckets +
+  next_cursor_id) is historical only and no production code path
+  requests it. Flat entries carry exactly the key set
+  {content, created_at, date, description, id, media_items,
+  recorded_at, title, type, tz} — no start_date and no bucket fields.
+- GET /moments likewise has two live modes (OB-71680): the legacy
+  on_date bare-list mode and the documented range mode
+  (start_date / end_date / limit / cursor / sort -> {items, has_more,
+  next_cursor}). GET /moments/search returns next_cursor and accepts
+  limit/cursor as well as page/page_size; the two styles are mutually
+  exclusive upstream (page/page_size combined with cursor returns
+  HTTP 400).
+
+### GET /events/latest (OB-71678)
+
+- The deprecated GET /realtime/latest-event (still HTTP 200 on
+  2026-12-22, detail says deprecated) is replaced by the canonical
+  GET /events/latest from the platform API reference and CLI
+  (`looki event latest`), verified live 200 code 0 on 2026-12-22.
+  The deprecation message's suggested GET /agents/events/latest
+  returns 404 on every probed base and is not used. The probe window
+  had no event (data null), so the event-present shape on the new
+  path is unverified; models.py records the legacy shape as the
+  documented expectation.
+
+### GET /chat/history start_time (OB-71677)
+
+- Upstream renamed the chat-history filter from `since` to
+  `start_time`: sending `since` was silently ignored, while
+  `start_time` filtered correctly in the 2026-12-22 live probe.
+  The tool's public argument stays `since` and is sent upstream as
+  `start_time`. Upstream caps `limit` at 100 (101 returns HTTP 422,
+  envelope code 100).
+
+### New journal type: MOMENT_TEXT
+
+- A new journal type MOMENT_TEXT appears live (legacy bucket scan of
+  2026-12-21/22 and the flat-mode type set) but was absent from
+  models.py. The observed flat-100 type set is 9 types:
+  AUDIO_SUMMARY, COMIC_PAGE, DAILY_HEALTH_REPORT, DAILY_VLOG, DIARY,
+  MANUAL_AUDIO_SUMMARY, MOMENT_TEXT, PLOG, YESTERDAY_RECAP.
+  models.py records this set as
+  JOURNAL_TYPES_OBSERVED_FLAT_2026_12_22 (OB-71681).
+  scripts/api_contract_probe.py carries its own KNOWN_JOURNAL_TYPES
+  copy; registering MOMENT_TEXT there is OB-71682, not this OB.
+- Downstream measured shape (Nexus raw and silver, 2026-12-22,
+  RP-119 F-6 dedupe note): 121 MOMENT_TEXT entries, 2026-11-19 to
+  2026-12-21 (~3.7/day); no title, no media, no moment link;
+  description averaging 63 chars; content present on 40% of entries.
+  Downstream raw journal vocabulary is 14 types (the upstream 9
+  plus WEEKLY_JOURNAL, STORYBOARD, DIETARY, DAILY_ROUTINE,
+  SYSTEM_POST). Gold named counters miss MOMENT_TEXT among 629 of
+  2,078 journals with no named counter (a consumer-discipline issue;
+  entries_by_type is complete). KG eligibility of MOMENT_TEXT is a
+  separate requires_decision item in RP-119; harvester/coverage
+  semantics are likewise separate (RP-119 F-8).
+
+### GET /summaries: moment enum, docs-vs-live discrepancy
+
+- Platform docs list /summaries `type` as only daily | weekly | chat,
+  but the live 422 enum error for an invalid value (e.g. type=DAILY)
+  lists 'daily', 'weekly', 'chat' or 'moment', and type=moment
+  returns items (all verified live 2026-12-22). `moment` is a fourth
+  accepted value live, absent from the platform docs. models.py
+  already carried the live enum; this record makes the discrepancy
+  explicit.
+
+### GET /health-reports: cap wording
+
+- Platform docs say `end_date` is 'capped at 29 days after
+  start_date'. Live behaviour (2026-12-22) matches the cap in effect
+  but is silent truncation, not an error: a 40-day request still
+  returned only the first 30 inclusive days
+  (2026-11-12..2026-12-11), envelope code 0, no error. Record both:
+  docs cap wording (29 days after start) and live silent truncation
+  (first 30 inclusive days). This extends, and does not contradict,
+  the Nov 2026 30-day truncation note above.
+- Operational note, not a defect: the latest health report date was
+  2026-12-15 on 2026-12-22 (upstream generation lag).
+
+### Doc hashes and upstream versions (2026-12-22)
+
+- Doc hashes moved: platform api-reference HTML sha256 prefix
+  c4e2d875d39c8838, cli 48e8955f9cb54e8c, looki-personal-memory
+  skill 4e7add06a36b8b8a (was 76718777b5d9 in the Nov 2026 record
+  above).
+- CLI is now 0.7.0 (2026-12-09), with config * and auth refresh
+  commands (the Nov record above carries CLI v0.6.1, 2026-11-09).
+- Plugin 1.0.6 / skills 1.1.0 (2026-12-11) (the Nov record above
+  carries plugin v1.0.3, 2026-11-04).
