@@ -27,7 +27,7 @@ exposes your Looki data through 35 tools that AI assistants can use to answer qu
 - **Python** 3.11 or later (or Docker)
 - A **Looki account** with an L1 device
 - Your Looki **base URL** and **API key** (see below)
-- **ffmpeg** if you want to use `extract_video_frames`
+- **ffmpeg** 5.1 or newer if you want to use `extract_video_frames`
 
 ## Getting Your Credentials
 

@@ -41,7 +41,8 @@ async def _run_ffmpeg(video_path: Path, output_pattern: Path, timestamps: list[f
         raise RuntimeError("ffmpeg missing")
     args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(video_path)]
     filters = "+".join(f"eq(t\\,{ts})" for ts in timestamps)
-    args.extend(["-vf", f"select='{filters}'", "-vsync", "0", str(output_pattern)])
+    # -fps_mode needs ffmpeg 5.1+; it replaces -vsync, which newer ffmpeg removed.
+    args.extend(["-vf", f"select='{filters}'", "-fps_mode", "passthrough", str(output_pattern)])
     proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     _stdout, stderr = await proc.communicate()
     if proc.returncode != 0:
