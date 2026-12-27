@@ -1,8 +1,8 @@
 """Tests for the composite context tools (OB-69898). No credentials/network needed.
 
 Covers section labeling, per-section failure isolation (the health
-ingredient is made to fail), and latest-item selection for
-get_personal_context.
+ingredient is made to fail), health freshness labels (OB-71716), and
+latest-item selection for get_personal_context.
 """
 
 from __future__ import annotations
@@ -29,6 +29,15 @@ class _FakeMCP:
     def tool(self, fn):
         self.tools[fn.__name__] = fn
         return fn
+
+
+# Dates the health endpoint has reports for; None makes it return a 500.
+_health_dates: list[str] | None = None
+_health_calls: list[dict] = []
+
+
+def _report(day):
+    return {"date": day, "tz": "-05:00", "report_data": {"summary": LONG_TEXT}}
 
 
 def _handler(request):
@@ -59,6 +68,11 @@ def _handler(request):
             items = []
         return httpx.Response(200, json={"code": 0, "detail": "ok", "data": {"type": params["type"], "items": items}})
     if path == "/health-reports":
+        _health_calls.append(params)
+        if _health_dates is not None:
+            items = [_report(d) for d in _health_dates
+                     if params["start_date"] <= d <= params["end_date"]]
+            return httpx.Response(200, json={"code": 0, "detail": "ok", "data": {"items": items}})
         return httpx.Response(500, json={"code": 100, "detail": "boom", "data": None})
     if path == "/journals":
         if "start_date" in params:
@@ -112,6 +126,76 @@ def _run_tool(invoke):
         composites._today_local = saved_today
 
 
+def _health_section(health_dates, date="2026-11-08"):
+    """Runs get_day_context with the given report dates; returns its health section."""
+    global _health_dates
+
+    async def day(tools):
+        return await tools["get_day_context"](date)
+
+    _health_calls.clear()
+    _health_dates = health_dates
+    try:
+        return json.loads(_run_tool(day))["sections"]["health_report"]
+    finally:
+        _health_dates = None
+
+
+def check_health_freshness() -> None:
+    """OB-71716: the health section says how old the latest report is."""
+    # Fresh: the asked day has a report. One upstream call covers the whole
+    # look-back window, and data holds only the asked day, in its old shape.
+    sec = _health_section(["2026-10-25", "2026-11-06", "2026-11-07", "2026-11-08"])
+    assert _health_calls == [{"start_date": "2026-10-25", "end_date": "2026-11-08"}], _health_calls
+    assert sec["source"] == "health_reports"
+    assert sec["data"] == [_report("2026-11-08")], sec["data"]
+    assert sec["freshness"] == {
+        "latest_report_date": "2026-11-08", "age_days": 0, "stale": False, "label": "current",
+    }, sec["freshness"]
+
+    # Exactly 3 days old is still current; the asked day itself has no data.
+    sec = _health_section(["2026-11-04", "2026-11-05"])
+    assert sec["data"] == []
+    assert sec["freshness"] == {
+        "latest_report_date": "2026-11-05", "age_days": 3, "stale": False, "label": "current",
+    }, sec["freshness"]
+
+    # 4 days old is stale, whatever order upstream returns the reports in.
+    sec = _health_section(["2026-11-04", "2026-11-03"])
+    assert sec["data"] == []
+    assert sec["freshness"] == {
+        "latest_report_date": "2026-11-04", "age_days": 4, "stale": True,
+        "label": "STALE: latest Looki health report is 2026-11-04, 4 days before "
+                 "2026-11-08; not observed for this day",
+    }, sec["freshness"]
+
+    # No report in the window (one exists just before it).
+    sec = _health_section(["2026-10-24"])
+    assert sec["data"] == []
+    assert sec["freshness"] == {
+        "latest_report_date": None, "age_days": None, "stale": True,
+        "label": "STALE: no Looki health report from 2026-10-25 through "
+                 "2026-11-08; not observed for this day",
+    }, sec["freshness"]
+
+    # A malformed upstream date is ignored; it never fails the call.
+    sec = _health_section(["2026-11-00", "2026-10-30"])
+    assert sec["freshness"]["latest_report_date"] == "2026-10-30", sec["freshness"]
+
+    # An unpadded date is normalized before it is matched against reports.
+    sec = _health_section(["2026-11-08"], date="2026-11-8")
+    assert sec["data"] == [_report("2026-11-08")]
+
+    # Upstream 500: the error path is unchanged and the section is stale.
+    sec = _health_section(None)
+    assert "error" in sec and "data" not in sec, sec
+    assert sec["freshness"] == {
+        "latest_report_date": None, "age_days": None, "stale": True,
+        "label": "STALE: Looki health reports could not be fetched; "
+                 "not observed for this day",
+    }, sec["freshness"]
+
+
 def main() -> int:
     async def day(tools):
         return await tools["get_day_context"]("2026-11-08")
@@ -130,6 +214,8 @@ def main() -> int:
     assert secs["journals"]["source"] == "journals"
     assert secs["journals"]["data"]["entry_count"] == 1
     assert secs["journals"]["data"]["entries"][0]["content"] == LONG_TEXT
+
+    check_health_freshness()
 
     async def personal(tools):
         return await tools["get_personal_context"]()
@@ -176,7 +262,7 @@ def main() -> int:
 
     assert "capped at 14 days" in _run_tool(range_over_cap)
 
-    print("PASS composites (labeled sections, failure isolation, latest-item selection, date validation)")
+    print("PASS composites (labeled sections, failure isolation, health freshness, latest-item selection, date validation)")
     return 0
 
 

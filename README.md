@@ -447,7 +447,7 @@ LOOKI_MCP_BASE_URL=https://looki-mcp.yourdomain.com
 | `get_summaries` | Looki life summaries (daily/weekly/chat/moment) over a date range; long ranges paged in 7-day windows | `start_date`, `end_date`, `type` |
 | `get_health_reports` | Looki daily health reports (diet, activity metrics, estimates); long ranges paged in 30-day windows | `start_date`, `end_date` |
 | `get_chat_history` | Past conversations with the Looki assistant (cursor-paged) | `limit`, `since`, `cursor` |
-| `get_day_context` | One date assembled across record types (moments, daily summary, health report, journals), per-section failure isolation | `date` |
+| `get_day_context` | One date assembled across record types (moments, daily summary, health report, journals), per-section failure isolation; the health section carries `freshness` (latest report date, age, `stale` past 3 days, label) | `date` |
 | `get_personal_context` | Standing context: memory overview + latest daily + latest weekly summary | — |
 | `get_range_timeline` | Per-day timeline over a range (daily summary, moments, journals per day) in an insight envelope with budget meta; 14-day cap, partial coverage labelled | `start_date`, `end_date`, `mode` |
 | `commitment_harvester` | To-do list mined from the follow-up sections of recent journals (recap "Suggestions for Today", audio "Action items" / "Follow-ups", older Actionable Suggestions / TODOs) plus explicit `TODO:` lines, by date; narration in entries with no such section is counted, never returned. `commitment_count` (= `total`) is the number of items returned | `days` |
