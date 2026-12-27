@@ -50,6 +50,80 @@ def _latest_item(items: list, key: str = "on_date") -> Any:
     return max(dated, key=lambda i: str(i[key]))
 
 
+# Health freshness (OB-71716): Looki can stop generating health reports for
+# days at a time, and an empty day looks the same as a day with nothing to
+# report. get_day_context therefore looks back this many days in one governed
+# call (inside the endpoint's 30-day window) and labels the section STALE when
+# the latest report is more than _HEALTH_STALE_AFTER_DAYS older than the date.
+_HEALTH_LOOKBACK_DAYS = 14
+_HEALTH_STALE_AFTER_DAYS = 3
+
+
+def _days_before(date: str, days: int) -> str:
+    return (datetime.strptime(date, "%Y-%m-%d") - timedelta(days=days)).strftime("%Y-%m-%d")
+
+
+def _health_freshness(date: str, latest: str | None) -> dict:
+    """Says how old the latest health report is, relative to the asked date."""
+    if latest is None:
+        return {
+            "latest_report_date": None,
+            "age_days": None,
+            "stale": True,
+            "label": (
+                "STALE: no Looki health report from "
+                f"{_days_before(date, _HEALTH_LOOKBACK_DAYS)} through {date}; "
+                "not observed for this day"
+            ),
+        }
+    age = (datetime.strptime(date, "%Y-%m-%d") - datetime.strptime(latest, "%Y-%m-%d")).days
+    stale = age > _HEALTH_STALE_AFTER_DAYS
+    return {
+        "latest_report_date": latest,
+        "age_days": age,
+        "stale": stale,
+        "label": (
+            f"STALE: latest Looki health report is {latest}, {age} days before "
+            f"{date}; not observed for this day"
+            if stale
+            else "current"
+        ),
+    }
+
+
+async def _health_section(client: Any, date: str) -> dict:
+    """The asked day's health reports, plus the freshness of the latest one."""
+
+    async def fetch() -> Any:
+        payload = await _fetch_health_reports(
+            client, _days_before(date, _HEALTH_LOOKBACK_DAYS), date
+        )
+        return payload["items"]
+
+    section = await _section("health_reports", fetch)
+    if "error" in section:
+        section["freshness"] = {
+            "latest_report_date": None,
+            "age_days": None,
+            "stale": True,
+            "label": (
+                "STALE: Looki health reports could not be fetched; "
+                "not observed for this day"
+            ),
+        }
+        return section
+    # normalize_date drops a malformed upstream date instead of raising on it.
+    by_day = [
+        (normalize_date(_date_prefix(i.get("date"))), i)
+        for i in section["data"]
+        if isinstance(i, dict)
+    ]
+    latest = max((day for day, _ in by_day if day and day <= date), default=None)
+    section["data"] = [item for day, item in by_day if day == date]
+    section["freshness"] = _health_freshness(date, latest)
+    return section
+
+
 # get_range_timeline budget (OB-71683): a hard 14-day range cap, and each
 # paginated source is fetched once for the whole range with a page budget,
 # so the worst case is 2 summary windows + 6 moments pages + 6 journals
@@ -92,7 +166,12 @@ def register_composite_tools(mcp: FastMCP) -> None:
         - moments: the day's moments at index level (id/title/time spine
           with normalized audio_summary), as in get_moments_by_date.
         - daily_summary: the day's life summary (summaries, type=daily).
-        - health_report: the day's health report items (health-reports).
+        - health_report: the day's health report items (health-reports),
+          plus `freshness` = {latest_report_date, age_days, stale, label}
+          for the latest report in the 14 days up to the date. `stale` is
+          true when that report is more than 3 days older than the date,
+          when there is none, or when the fetch failed. Show the label
+          when stale; never present a stale section as observed fact.
         - journals: the day's journal entries in summary mode, as in
           get_journals_by_date (flat-mode date query: at most 6 pages
           within the date; `scan_capped` flags a truncated result).
@@ -118,10 +197,6 @@ def register_composite_tools(mcp: FastMCP) -> None:
                 payload = await _fetch_summaries(client, date, date, "daily")
                 return payload["items"]
 
-            async def health_section() -> Any:
-                payload = await _fetch_health_reports(client, date, date)
-                return payload["items"]
-
             async def journals_section() -> Any:
                 entries, _pages, capped = await _journals_for_date(client, date)
                 return {
@@ -133,7 +208,7 @@ def register_composite_tools(mcp: FastMCP) -> None:
             sections = {
                 "moments": await _section("moments", moments_section),
                 "daily_summary": await _section("summaries:daily", summary_section),
-                "health_report": await _section("health_reports", health_section),
+                "health_report": await _health_section(client, date),
                 "journals": await _section("journals", journals_section),
             }
         return json.dumps({"date": date, "sections": sections}, indent=2)

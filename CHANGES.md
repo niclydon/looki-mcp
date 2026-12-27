@@ -3,6 +3,24 @@
 Chronological per-phase log. Each entry points at the long-form story in
 `docs/narrative/`.
 
+## 2026-12-26 — Health freshness label in get_day_context (OB-71716)
+
+Looki had generated no health report since 2026-12-15, and
+`get_day_context` returned an empty `health_report` section for every day
+after it, which reads the same as a day with nothing to report. The Looki
+Today refresh takes its health section from this tool and its cron body is
+never executed, so the staleness guard OB-71689 wrote there has no effect.
+
+- `sections.health_report` gains `freshness` = {`latest_report_date`,
+  `age_days`, `stale`, `label`}. `stale` is true when the latest report is
+  more than 3 days older than the asked date, when the 14 days before it
+  hold no report, or when the fetch failed.
+- Still one governed call: it now asks for the 14 days before the date
+  through the date instead of the one day. `data` keeps its shape, the
+  asked day's reports only, and a failed fetch keeps its `error`.
+- `get_personal_context` and `get_range_timeline` have no health section,
+  so they are unchanged.
+
 ## 2026-12-22 — API parity pass RP-118: discovery to ship (OB-71677..OB-71683)
 
 Umbrella entry for the full Dec 2026 parity arc; the seven per-item
