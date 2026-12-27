@@ -3,6 +3,14 @@
 Chronological per-phase log. Each entry points at the long-form story in
 `docs/narrative/`.
 
+## 2026-12-27 — Frame extraction works on current ffmpeg
+
+`extract_video_frames` passed `-vsync 0`, which current ffmpeg releases
+no longer accept (9.1 stops with "Unrecognized option 'vsync'"). It now
+passes `-fps_mode passthrough`, the same behavior under the name ffmpeg
+has used since 5.1, so 5.1 is the new minimum. The offline gate runs the
+real command against the installed ffmpeg, so a dropped option fails there.
+
 ## 2026-12-26 — Health freshness label in get_day_context (OB-71716)
 
 Looki had generated no health report since 2026-12-15, and
