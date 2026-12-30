@@ -79,6 +79,7 @@ PATH="$bin:$PATH" LOOKI_MCP_SERVICE_DIR="$service" "$repo_root/scripts/deploy.sh
 # old process keeps serving.
 for failure in FAIL_IMPORT FAIL_PIP_CHECK FAIL_OFFLINE_GATE; do
   : > "$tmp/systemctl.log"
+  echo old > "$service/.deployed-sha"
   if env "$failure=1" PATH="$bin:$PATH" LOOKI_MCP_SERVICE_DIR="$service" \
       "$repo_root/scripts/deploy.sh" origin/main 2> "$tmp/deploy.err"; then
     echo "deploy succeeded with $failure" >&2
@@ -86,6 +87,7 @@ for failure in FAIL_IMPORT FAIL_PIP_CHECK FAIL_OFFLINE_GATE; do
   fi
   grep -q 'was not restarted' "$tmp/deploy.err"
   [[ ! -s "$tmp/systemctl.log" ]] || { echo "systemctl ran despite $failure" >&2; exit 1; }
+  [[ ! -e "$service/.deployed-sha" ]] || { echo "a stamp is left after $failure" >&2; exit 1; }
 done
 
 # OB-69924: when the checkout carries requirements.lock, the deploy installs

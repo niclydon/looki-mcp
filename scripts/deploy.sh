@@ -19,6 +19,8 @@ git remote get-url origin >/dev/null 2>&1 || die "origin remote is missing"
 log "fetching origin"
 git fetch origin
 git rev-parse --verify "${REF}^{commit}" >/dev/null 2>&1 || die "ref does not resolve to a commit: $REF"
+# The stamp names the commit that runs and answers: gone before the tree changes, written at the end.
+rm -f .deployed-sha
 git checkout --detach "$REF"
 SHA="$(git rev-parse HEAD)"
 log "checked out $SHA"
