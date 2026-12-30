@@ -15,18 +15,13 @@ if [[ ! -f "systemd/${SERVICE_UNIT}" ]]; then
   exit 1
 fi
 
-echo "[1/4] Installing systemd unit..."
-sudo install -m 0644 "systemd/${SERVICE_UNIT}" "/etc/systemd/system/${SERVICE_UNIT}"
+# reviewed-apply takes the files from this commit on GitHub (it must be merged and
+# reviewed), installs them as root and reloads systemd: homelab docs/security/reviewed-applies.md.
+echo "[1/2] Installing unit and restart-policy drop-in..."
+sudo -n /usr/local/sbin/reviewed-apply units looki-mcp "$(git rev-parse HEAD)" \
+  "systemd/${SERVICE_UNIT}" "systemd/${SERVICE_UNIT}.d/restart-policy.conf" --agent "${DEPLOY_AGENT:-looki-mcp-deploy}"
 
-echo "[2/4] Installing restart-policy drop-in..."
-sudo mkdir -p "/etc/systemd/system/${SERVICE_UNIT}.d"
-sudo install -m 0644 "systemd/${SERVICE_UNIT}.d/restart-policy.conf" \
-  "/etc/systemd/system/${SERVICE_UNIT}.d/restart-policy.conf"
-
-echo "[3/4] Reloading systemd..."
-sudo systemctl daemon-reload
-
-echo "[4/4] Verifying repo and deployed files match..."
+echo "[2/2] Verifying repo and deployed files match..."
 diff "systemd/${SERVICE_UNIT}" "/etc/systemd/system/${SERVICE_UNIT}"
 diff "systemd/${SERVICE_UNIT}.d/restart-policy.conf" \
   "/etc/systemd/system/${SERVICE_UNIT}.d/restart-policy.conf"

@@ -40,9 +40,12 @@ EOF
 chmod +x "$service/.venv/bin/python"
 printf 'LOOKI_PORT=7861\n' > "$service/.env"
 
+# The deploy may use root only through homelab-svc; the stub hands it to the systemctl stub.
 cat > "$bin/sudo" <<'EOF'
 #!/usr/bin/env bash
-exec "$@"
+[[ "$1 $2" == "-n /usr/local/sbin/homelab-svc" ]] || { echo "unexpected sudo $*" >&2; exit 1; }
+shift 2
+exec systemctl "$@"
 EOF
 cat > "$bin/systemctl" <<EOF
 #!/usr/bin/env bash
