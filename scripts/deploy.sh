@@ -19,6 +19,8 @@ git remote get-url origin >/dev/null 2>&1 || die "origin remote is missing"
 log "fetching origin"
 git fetch origin
 git rev-parse --verify "${REF}^{commit}" >/dev/null 2>&1 || die "ref does not resolve to a commit: $REF"
+# The stamp names the commit that runs and answers: gone before the tree changes, written at the end.
+rm -f .deployed-sha
 git checkout --detach "$REF"
 SHA="$(git rev-parse HEAD)"
 log "checked out $SHA"
@@ -58,8 +60,8 @@ LOOKI_TEST_PYTHON="$SERVICE_DIR/.venv/bin/python" "$SERVICE_DIR/scripts/run_offl
 chmod 750 "$SERVICE_DIR"
 
 log "restarting $SERVICE_UNIT"
-sudo systemctl restart "$SERVICE_UNIT"
-sudo systemctl is-active --quiet "$SERVICE_UNIT"
+sudo -n /usr/local/sbin/homelab-svc restart "$SERVICE_UNIT"
+systemctl is-active --quiet "$SERVICE_UNIT"
 
 PORT="$(sed -nE 's/^[[:space:]]*LOOKI_PORT=([0-9]+)[[:space:]]*$/\1/p' .env | tail -1)"
 [[ "$PORT" =~ ^[0-9]+$ ]] || die "LOOKI_PORT is missing or non-numeric in $SERVICE_DIR/.env"
