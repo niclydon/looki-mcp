@@ -27,6 +27,10 @@ def run() -> None:
         from looki_mcp.setup_wizard import main as setup_main
 
         sys.exit(asyncio.run(setup_main()))
+    if len(sys.argv) > 1 and sys.argv[1] == "save-latest":
+        from looki_mcp.save_latest import main as save_latest_main
+
+        sys.exit(asyncio.run(save_latest_main(sys.argv[2:])))
 
     config = asyncio.run(_startup())
     scheme = config.scheme

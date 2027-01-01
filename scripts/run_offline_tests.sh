@@ -52,6 +52,7 @@ SUITES=(
   test_places_of_my_life.py
   test_range_timeline.py
   test_realtime_describe.py
+  test_save_latest.py
   test_scan.py
   test_storage_helpers.py
   test_storage_media_key.py

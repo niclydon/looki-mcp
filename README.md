@@ -490,6 +490,19 @@ and `backfill_journal_media` copy those images into durable object storage, and
 skipped). Without MinIO configured, these tools return a `disabled` status and the rest of
 the server works unchanged.
 
+## Saving the Newest Entry to a Folder
+
+A program on the same machine, such as a picture frame or a wall display, can show your
+newest comic page (or any other journal type with a picture) without a key of its own:
+
+```bash
+python main.py save-latest COMIC_PAGE /path/to/folder
+```
+
+Run it from the server's directory, as often as you like (a timer once an hour is plenty).
+It writes the picture and a `latest.json` with its date, title and description, replaces both
+only when there is a newer entry, and leaves the folder alone when Looki cannot be reached.
+
 ## Health Endpoint
 
 ```

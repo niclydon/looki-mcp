@@ -3,6 +3,15 @@
 Chronological per-phase log. Each entry points at the long-form story in
 `docs/narrative/`.
 
+## 2026-12-31 — save-latest: the newest entry as files
+
+`python main.py save-latest TYPE DIR` keeps the newest journal entry of
+one type in a folder: its picture and a latest.json with date, title and
+description. Made for displays on the same machine, which then need no
+key. It reads the flat /journals feed for the last three days, fetches
+the picture only when the entry is new, replaces latest.json last, and
+never writes or prints a media URL. Tests: scripts/test_save_latest.py.
+
 ## 2026-12-27 — Frame extraction works on current ffmpeg
 
 `extract_video_frames` passed `-vsync 0`, which current ffmpeg releases
